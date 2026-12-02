@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Поділитися · Безліч</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root { --bg: var(--tg-theme-bg-color, #ffffff); --fg: var(--tg-theme-text-color, #111111);
+          --btn: var(--tg-theme-button-color, #8a5cf6); --btn-fg: var(--tg-theme-button-text-color, #ffffff);
+          --hint: var(--tg-theme-hint-color, #888888); }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: var(--bg); color: var(--fg); font: 16px/1.4 -apple-system, system-ui, sans-serif; padding: 16px; }
+  main { width: 100%; max-width: 360px; text-align: center; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { color: var(--hint); margin: 0 0 20px; }
+  button { width: 100%; padding: 14px; border: 0; border-radius: 12px; font-size: 17px; font-weight: 600;
+           background: var(--btn); color: var(--btn-fg); cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>💫 Поділитися подією</h1>
+  <p id="msg">Обери чат — туди одразу піде запрошення з афішею.</p>
+  <button id="share">📤 Обрати чат</button>
+</main>
+<script>
+  // Сторінка-«місток»: бот заздалегідь готує запрошення (savePreparedInlineMessage)
+  // і передає його id у посиланні ?id=…; тут ми лише відкриваємо вибір чату Telegram.
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const id = new URLSearchParams(location.search).get("id");
+  const msg = document.getElementById("msg");
+  const btn = document.getElementById("share");
+
+  function share() {
+    if (!tg || !id || !tg.shareMessage) {
+      msg.textContent = "Відкрий цю сторінку кнопкою «Поділитися» в боті (і онови Telegram, якщо треба).";
+      return;
+    }
+    tg.shareMessage(id, function (sent) {
+      if (sent) { tg.close(); }
+      else { msg.textContent = "Не надіслано. Можна спробувати ще раз 👇"; }
+    });
+  }
+
+  if (tg) { tg.ready(); tg.expand(); }
+  tg && tg.onEvent && tg.onEvent("shareMessageFailed", function () {
+    msg.textContent = "Запрошення застаріло — відкрий подію в боті ще раз і натисни «Поділитися».";
+  });
+  btn.addEventListener("click", share);
+  share();
+</script>
+</body>
+</html>
