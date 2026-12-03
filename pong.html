@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Пінг-понг · Безліч</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root { --bg1:#0d0a24; --bg2:#2a0f3d; --a1:#ff9a3d; --a2:#ff3d8b; --fg:#fff; --muted:rgba(255,255,255,.6); }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; overflow:hidden; background:var(--bg1); color:var(--fg);
+    font:16px/1.35 -apple-system, "Avenir Next", "Segoe UI", Roboto, sans-serif;
+    touch-action:none; user-select:none; -webkit-user-select:none; overscroll-behavior:none; }
+  body { background:radial-gradient(120% 80% at 50% 0%, var(--bg2), var(--bg1)); }
+  #wrap { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; }
+  #score { width:100%; max-width:520px; display:flex; justify-content:space-between; align-items:center;
+    padding:calc(10px + env(safe-area-inset-top)) 18px 6px; font-weight:700; }
+  #score .who { font-size:13px; color:var(--muted); font-weight:600; max-width:38%; overflow:hidden;
+    white-space:nowrap; text-overflow:ellipsis; }
+  #score .num { font-size:30px; letter-spacing:2px; }
+  #score .num b { background:linear-gradient(90deg,var(--a1),var(--a2)); -webkit-background-clip:text;
+    background-clip:text; color:transparent; }
+  #field { flex:1; width:100%; display:flex; align-items:center; justify-content:center;
+    padding:0 10px calc(10px + env(safe-area-inset-bottom)); min-height:0; }
+  canvas { display:block; border-radius:18px; background:rgba(255,255,255,.03);
+    box-shadow:0 0 0 1px rgba(255,255,255,.08) inset; }
+  #overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:14px; text-align:center; padding:24px; pointer-events:none; }
+  #msg { font-size:22px; font-weight:800; text-shadow:0 2px 18px rgba(0,0,0,.6); }
+  #sub { font-size:15px; color:var(--muted); max-width:300px; }
+  button { pointer-events:auto; border:0; border-radius:14px; padding:14px 26px; font:700 17px inherit;
+    font-family:inherit; color:#fff; background:linear-gradient(90deg,var(--a1),var(--a2)); cursor:pointer; }
+  button.ghost { background:rgba(255,255,255,.12); }
+  .hidden { display:none !important; }
+  .spin { width:30px; height:30px; border-radius:50%; border:3px solid rgba(255,255,255,.2);
+    border-top-color:var(--a2); animation:s 1s linear infinite; }
+  @keyframes s { to { transform:rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="score">
+    <span class="who" id="oppName">Суперник</span>
+    <span class="num"><span id="sOp">0</span> : <b id="sMe">0</b></span>
+    <span class="who" id="meName" style="text-align:right">Ти</span>
+  </div>
+  <div id="field"><canvas id="c"></canvas></div>
+</div>
+<div id="overlay">
+  <div class="spin" id="spin"></div>
+  <div id="msg">З'єднуємося…</div>
+  <div id="sub"></div>
+  <button id="again" class="hidden">🔁 Реванш</button>
+  <button id="close" class="ghost hidden">Вийти</button>
+</div>
+<script>
+(() => {
+  // ---------- налаштування ----------
+  const WIN = 7;                    // до скількох очок
+  const FH = 1.55;                  // висота поля (ширина = 1)
+  const PW = 0.25, PH = 0.028;      // ракетка
+  const R = 0.022;                  // м'яч
+  const MY_Y = FH - 0.09, OP_Y = 0.09;
+  const V0 = 0.85, VMAX = 2.1;      // швидкість м'яча (поля за секунду)
+
+  const tg = window.Telegram && Telegram.WebApp;
+  if (tg) {
+    tg.ready(); tg.expand();
+    try { tg.disableVerticalSwipes(); } catch (e) {}   // щоб свайп по полю не закривав гру
+    try { tg.setHeaderColor('#0d0a24'); tg.setBackgroundColor('#0d0a24'); } catch (e) {}
+  }
+  const haptic = (k) => { try { tg && tg.HapticFeedback.impactOccurred(k || 'light'); } catch (e) {} };
+  const q = new URLSearchParams(location.search);
+  const room = (q.get('room') || '').replace(/[^a-zA-Z0-9]/g, '');
+  const role = q.get('role') === 'guest' ? 'guest' : q.get('role') === 'host' ? 'host' : 'ai';
+  const myName = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name)
+    || q.get('name') || 'Ти';
+
+  // ---------- DOM ----------
+  const $ = (id) => document.getElementById(id);
+  const cv = $('c'), ctx = cv.getContext('2d');
+  const ui = { msg: $('msg'), sub: $('sub'), spin: $('spin'), again: $('again'), close: $('close') };
+  $('meName').textContent = myName;
+  function status(msg, sub, spin) {
+    ui.msg.textContent = msg || ''; ui.sub.textContent = sub || '';
+    ui.spin.classList.toggle('hidden', !spin);
+  }
+  ui.close.onclick = () => (tg ? tg.close() : history.back());
+
+  let scale = 300, dpr = Math.max(1, window.devicePixelRatio || 1);
+  function resize() {
+    const f = $('field').getBoundingClientRect();
+    const w = Math.min(f.width - 20, (f.height - 10) / FH, 500);
+    scale = Math.max(120, w);
+    cv.style.width = scale + 'px'; cv.style.height = scale * FH + 'px';
+    cv.width = scale * dpr; cv.height = scale * FH * dpr;
+  }
+  addEventListener('resize', resize); resize();
+
+  // ---------- стан гри (у координатах «я внизу») ----------
+  const st = {
+    bx: .5, by: FH / 2, vx: 0, vy: 0,
+    me: .5, op: .5,          // x ракеток
+    sMe: 0, sOp: 0,
+    phase: 'wait',           // wait | serve | play | over
+    serveAt: 0,
+  };
+  let target = .5;           // куди тягне палець
+  let netOk = role === 'ai';
+
+  function move(e) {
+    const r = cv.getBoundingClientRect();
+    const t = e.touches ? e.touches[0] : e;
+    if (!t) return;
+    target = Math.min(1 - PW / 2, Math.max(PW / 2, (t.clientX - r.left) / r.width));
+  }
+  for (const ev of ['pointerdown', 'pointermove', 'touchstart', 'touchmove'])
+    addEventListener(ev, (e) => { move(e); if (e.cancelable && ev.startsWith('touch')) e.preventDefault(); }, { passive: false });
+  const keys = {};
+  addEventListener('keydown', (e) => keys[e.key] = true);
+  addEventListener('keyup', (e) => keys[e.key] = false);
+
+  // ---------- фізика (рахує господар гри або гра з ботом) ----------
+  function serve(towardMe) {
+    st.bx = .5; st.by = FH / 2; st.vx = 0; st.vy = 0;
+    st.phase = 'serve'; st.serveAt = performance.now() + 1100;
+    st.nextVy = towardMe ? V0 : -V0;
+  }
+  function reset() { st.sMe = 0; st.sOp = 0; serve(Math.random() < .5); }
+
+  function paddleHit(py, px, down, prevY) {
+    const edge = down ? py - PH / 2 : py + PH / 2;
+    const crossed = down ? (prevY + R <= edge + 0.002 && st.by + R >= edge)
+                         : (prevY - R >= edge - 0.002 && st.by - R <= edge);
+    if (!crossed || Math.abs(st.bx - px) > PW / 2 + R) return false;
+    const off = Math.max(-1, Math.min(1, (st.bx - px) / (PW / 2)));   // куди влучив у ракетку
+    const sp = Math.min(VMAX, Math.hypot(st.vx, st.vy) * 1.05);
+    const ang = off * 1.0;                               // до ~57°
+    st.vx = Math.sin(ang) * sp;
+    st.vy = (down ? -1 : 1) * Math.cos(ang) * sp;
+    st.by = down ? edge - R : edge + R;
+    return true;
+  }
+
+  function physics(dt, now) {
+    if (st.phase === 'serve' && now >= st.serveAt) {
+      st.phase = 'play'; st.vy = st.nextVy; st.vx = (Math.random() - .5) * .6;
+    }
+    if (st.phase !== 'play') return;
+    const prevY = st.by;
+    st.bx += st.vx * dt; st.by += st.vy * dt;
+    if (st.bx < R) { st.bx = R; st.vx = Math.abs(st.vx); }
+    if (st.bx > 1 - R) { st.bx = 1 - R; st.vx = -Math.abs(st.vx); }
+    if (st.vy > 0 && paddleHit(MY_Y, st.me, true, prevY)) { haptic('medium'); send({ t: 'hit' }); }
+    if (st.vy < 0 && paddleHit(OP_Y, st.op, false, prevY)) { haptic('light'); send({ t: 'hit' }); }
+    if (st.by > FH + R) point(false);
+    else if (st.by < -R) point(true);
+  }
+  function point(mine) {
+    mine ? st.sMe++ : st.sOp++;
+    haptic(mine ? 'light' : 'heavy');
+    if (st.sMe >= WIN || st.sOp >= WIN) { st.phase = 'over'; st.vx = st.vy = 0; }
+    else serve(mine);                       // подає в бік того, хто програв розіграш
+  }
+
+  // бот-суперник: тягнеться до м'яча, але не ідеально
+  function aiMove(dt) {
+    const lvl = Math.min(1, .55 + (st.sOp + st.sMe) * .03);
+    const aim = st.vy < 0 ? st.bx + Math.sin(performance.now() / 700) * .06 : .5;
+    const d = aim - st.op, maxv = 0.9 * lvl * dt;
+    st.op += Math.max(-maxv, Math.min(maxv, d));
+    st.op = Math.min(1 - PW / 2, Math.max(PW / 2, st.op));
+  }
+
+  // ---------- мережа: пряме з'єднання між телефонами (WebRTC через PeerJS) ----------
+  let peer = null, conn = null, lastRecv = 0, lastSent = 0, oppAgain = false, meAgain = false;
+  const hostId = 'bzl-pong-' + room + '-h';
+
+  function send(m) { if (conn && conn.open) try { conn.send(m); } catch (e) {} }
+
+  function onData(m) {
+    lastRecv = performance.now();
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'hi') { $('oppName').textContent = String(m.name || 'Суперник').slice(0, 24); }
+    else if (m.t === 'p' && role === 'host') { st.op = 1 - +m.x; }           // гість у своїх координатах
+    else if (m.t === 's' && role === 'guest') {
+      // дзеркалимо: господар унизу у себе → у мене він угорі
+      st.bx = 1 - m.bx; st.by = FH - m.by; st.vx = -m.vx; st.vy = -m.vy;
+      st.op = 1 - m.me; st.sMe = m.sOp; st.sOp = m.sMe; st.phase = m.ph; st.recvAt = lastRecv;
+    }
+    else if (m.t === 'hit') haptic('light');
+    else if (m.t === 'again') { oppAgain = true; tryRematch(); }
+  }
+
+  function attach(c) {
+    if (conn && conn !== c) try { conn.close(); } catch (e) {}
+    conn = c;
+    c.on('open', () => {
+      netOk = true; lastRecv = performance.now();
+      send({ t: 'hi', name: myName });
+      if (role === 'host') (st.sMe + st.sOp === 0 || st.phase === 'over') ? reset() : serve(true);
+      status('', '', false);
+    });
+    c.on('data', onData);
+    c.on('close', () => { if (conn === c) lost('Суперник вийшов з гри 👋'); });
+    c.on('error', () => {});
+  }
+
+  function lost(text) {
+    netOk = false; st.phase = 'wait';
+    status(text, role === 'host' ? 'Якщо повернеться — гра продовжиться.' : 'Пробуємо з\'єднатися знову…', true);
+    if (role === 'guest') setTimeout(connectGuest, 2000);
+  }
+
+  function startNet() {
+    if (!window.Peer) { status('Не вдалося завантажити гру', 'Перевір інтернет і відкрий ще раз.', false); ui.close.classList.remove('hidden'); return; }
+    if (!room) { status('Немає кімнати', 'Відкрий гру з бота ще раз.', false); return; }
+    status('З\'єднуємося…', role === 'host' ? 'Чекаємо на суперника' : 'Шукаємо гру суперника', true);
+    if (role === 'host') {
+      peer = new Peer(hostId);
+      peer.on('connection', (c) => attach(c));
+      peer.on('open', () => { if (!netOk) status('Чекаємо на суперника…', 'Щойно він відкриє гру — почнемо 🏓', true); });
+      peer.on('error', (e) => {
+        if (e.type === 'unavailable-id') setTimeout(() => { try { peer.destroy(); } catch (x) {} startNet(); }, 3000);
+        else if (e.type === 'network' || e.type === 'server-error') status('Немає зв\'язку із сервером гри', 'Перевір інтернет.', false);
+      });
+      peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+    } else {
+      peer = new Peer();
+      peer.on('open', connectGuest);
+      peer.on('error', (e) => {
+        if (e.type === 'peer-unavailable') { status('Чекаємо на суперника…', 'Він ще не відкрив гру', true); setTimeout(connectGuest, 2000); }
+      });
+    }
+    // якщо пряме з'єднання так і не вийшло (деякі мобільні мережі блокують) — підкажемо
+    setTimeout(() => {
+      if (!netOk && conn) status('Не виходить з\'єднатися 😕', 'Перевір, що суперник відкрив гру. Якщо так — деякі мобільні мережі блокують гру напряму: спробуйте обидва під\'єднатися до Wi-Fi.', true);
+    }, 20000);
+  }
+  function connectGuest() {
+    if (netOk || !peer || peer.destroyed) return;
+    if (peer.disconnected) try { peer.reconnect(); } catch (e) {}
+    attach(peer.connect(hostId, { serialization: 'json', reliable: false }));
+  }
+
+  // реванш
+  ui.again.onclick = () => {
+    if (role === 'ai') { reset(); return; }
+    meAgain = true; send({ t: 'again' });
+    ui.again.classList.add('hidden'); status('Чекаємо, поки суперник погодиться…', '', true);
+    tryRematch();
+  };
+  function tryRematch() {
+    if (role === 'host' && meAgain && oppAgain) { meAgain = oppAgain = false; reset(); }
+    if (role === 'guest' && st.phase !== 'over') { meAgain = oppAgain = false; }
+  }
+
+  // ---------- малювання ----------
+  function grad(x0, y0, x1, y1) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, '#ff9a3d'); g.addColorStop(1, '#ff3d8b'); return g;
+  }
+  function draw(bx, by) {
+    const s = scale * dpr;
+    ctx.setTransform(s, 0, 0, s, 0, 0);
+    ctx.clearRect(0, 0, 1, FH);
+    // центральна лінія
+    ctx.strokeStyle = 'rgba(255,255,255,.15)'; ctx.lineWidth = .006; ctx.setLineDash([.03, .03]);
+    ctx.beginPath(); ctx.moveTo(.04, FH / 2); ctx.lineTo(.96, FH / 2); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(.5, FH / 2, .12, 0, Math.PI * 2); ctx.stroke();
+    // ракетки
+    const pad = (x, y, fill) => {
+      ctx.fillStyle = fill; const w = PW, h = PH, r = h / 2;
+      ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - w / 2, y - h / 2, w, h, r) : ctx.rect(x - w / 2, y - h / 2, w, h); ctx.fill();
+    };
+    pad(st.op, OP_Y, 'rgba(255,255,255,.85)');
+    ctx.shadowColor = '#ff3d8b'; ctx.shadowBlur = 14 * dpr;
+    pad(st.me, MY_Y, grad(st.me - PW / 2, 0, st.me + PW / 2, 0));
+    // м'яч
+    if (st.phase === 'play' || st.phase === 'serve') {
+      ctx.shadowColor = '#fff'; ctx.shadowBlur = 16 * dpr; ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(bx, by, R, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  // ---------- головний цикл ----------
+  let last = performance.now(), shownOver = false;
+  function frame(now) {
+    const dt = Math.min(.04, (now - last) / 1000); last = now;
+    if (keys.ArrowLeft) target = Math.max(PW / 2, target - 1.2 * dt);
+    if (keys.ArrowRight) target = Math.min(1 - PW / 2, target + 1.2 * dt);
+    st.me += (target - st.me) * Math.min(1, dt * 22);     // плавно за пальцем
+
+    let bx = st.bx, by = st.by;
+    if (role === 'ai') { aiMove(dt); physics(dt, now); }
+    else if (role === 'host') {
+      if (netOk) physics(dt, now);
+      if (netOk && now - lastSent > 30) {                // ~33 рази на секунду
+        lastSent = now;
+        send({ t: 's', bx: st.bx, by: st.by, vx: st.vx, vy: st.vy, me: st.me, sMe: st.sMe, sOp: st.sOp, ph: st.phase });
+      }
+      if (netOk && now - lastRecv > 6000) lost('Суперник зник зі зв\'язку…');
+    } else if (role === 'guest' && netOk) {
+      if (now - lastSent > 30) { lastSent = now; send({ t: 'p', x: st.me }); }
+      if (st.phase === 'play' && st.recvAt) {              // плавність між пакетами
+        const k = Math.min(.12, (now - st.recvAt) / 1000);
+        bx = st.bx + st.vx * k; by = st.by + st.vy * k;
+      }
+      if (now - lastRecv > 6000) lost('Суперник зник зі зв\'язку…');
+    }
+    $('sMe').textContent = st.sMe; $('sOp').textContent = st.sOp;
+
+    if (st.phase === 'over' && !shownOver) {
+      shownOver = true; const win = st.sMe > st.sOp;
+      status(win ? '🏆 Перемога!' : 'Цього разу не вийшло 🙈', `${st.sMe} : ${st.sOp}`, false);
+      ui.again.classList.remove('hidden'); ui.close.classList.remove('hidden');
+      haptic(win ? 'heavy' : 'medium');
+      try { tg && tg.HapticFeedback.notificationOccurred(win ? 'success' : 'error'); } catch (e) {}
+    } else if (st.phase !== 'over' && shownOver) {
+      shownOver = false; meAgain = oppAgain = false;
+      ui.again.classList.add('hidden'); ui.close.classList.add('hidden'); status('', '', false);
+    }
+    if (st.phase === 'serve' && netOk && st.sMe + st.sOp === 0 && !shownOver) ui.msg.textContent = 'Поїхали! 🏓';
+    else if (st.phase === 'play' && ui.msg.textContent === 'Поїхали! 🏓') ui.msg.textContent = '';
+    draw(bx, by);
+    requestAnimationFrame(frame);
+  }
+
+  if (role === 'ai') { $('oppName').textContent = '🤖 Бот'; status('', '', false); reset(); }
+  else startNet();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
