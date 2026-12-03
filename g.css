@@ -1,0 +1,33 @@
+/* Спільний стиль ігор «Безлічі» */
+:root { --bg1:#0d0a24; --bg2:#2a0f3d; --a1:#ff9a3d; --a2:#ff3d8b; --fg:#fff; --muted:rgba(255,255,255,.62); }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body { margin:0; height:100%; overflow:hidden; color:var(--fg); background:var(--bg1);
+  font:16px/1.35 -apple-system, "Avenir Next", "Segoe UI", Roboto, sans-serif;
+  user-select:none; -webkit-user-select:none; overscroll-behavior:none; }
+body { background:radial-gradient(120% 80% at 50% 0%, var(--bg2), var(--bg1)); }
+#app { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; }
+#top { width:100%; max-width:520px; display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:calc(10px + env(safe-area-inset-top)) 16px 6px; }
+#top .t { font-weight:800; font-size:15px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#top .s { font-weight:800; font-size:26px; }
+#top .s b { background:linear-gradient(90deg,var(--a1),var(--a2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+#top .b { font-size:13px; color:var(--muted); font-weight:700; text-align:right; white-space:nowrap; }
+#stage { flex:1; width:100%; min-height:0; display:flex; align-items:center; justify-content:center;
+  padding:0 10px calc(10px + env(safe-area-inset-bottom)); }
+canvas { display:block; border-radius:18px; background:rgba(255,255,255,.035);
+  box-shadow:0 0 0 1px rgba(255,255,255,.08) inset; touch-action:none; }
+#ov { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:12px; text-align:center; padding:24px; background:rgba(13,10,36,.55); backdrop-filter:blur(3px);
+  -webkit-backdrop-filter:blur(3px); z-index:5; }
+#ov.off { display:none; }
+#ov .big { font-size:46px; line-height:1; }
+#ov h1 { margin:0; font-size:26px; font-weight:800; }
+#ov p { margin:0; color:var(--muted); max-width:310px; }
+#ov .btns { display:flex; flex-direction:column; gap:10px; margin-top:8px; width:min(280px, 80vw); }
+button { border:0; border-radius:14px; padding:14px 22px; font:700 17px/1.1 inherit; font-family:inherit; color:#fff;
+  background:linear-gradient(90deg,var(--a1),var(--a2)); cursor:pointer; touch-action:manipulation; }
+button.ghost { background:rgba(255,255,255,.13); }
+button:active { transform:scale(.97); }
+.spin { width:30px; height:30px; border-radius:50%; border:3px solid rgba(255,255,255,.2); border-top-color:var(--a2);
+  animation:spin 1s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Цеглинки · Безліч</title>
+<link rel="stylesheet" href="g.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head><body>
+<script src="g.js"></script>
+<script>
+(() => {
+  const W = 1, H = 1.45;
+  const c = G.setup({ key: 'bricks', title: '🧱 Цеглинки', W, H });
+  const PY = H - 0.1, PH = 0.024, R = 0.016;
+  const COLORS = ['#ff3d8b', '#ff5f6d', '#ff7d4d', '#ff9a3d', '#ffc23d', '#b06bff', '#6b8cff'];
+  let pw, px, target, ball, bricks, score, lives, level, stuck, playing;
+
+  function build() {
+    bricks = [];
+    const cols = 8, rows = Math.min(4 + level, 8), bw = (W - 0.06) / cols, bh = 0.042;
+    for (let r = 0; r < rows; r++) for (let col = 0; col < cols; col++) {
+      // різні візерунки для рівнів
+      if (level % 3 === 2 && (r + col) % 2) continue;
+      if (level % 3 === 0 && level && Math.abs(col - 3.5) < r / 2 - 1) continue;
+      const hp = level >= 2 && r < level - 1 ? 2 : 1;
+      bricks.push({ x: 0.03 + col * bw + 0.004, y: 0.12 + r * (bh + 0.012), w: bw - 0.008, h: bh, hp, color: COLORS[r % COLORS.length] });
+    }
+  }
+  function stick() { stuck = true; ball = { x: px, y: PY - PH / 2 - R, vx: 0, vy: 0 }; }
+  function launch() {
+    if (!stuck || !playing) return;
+    stuck = false; const sp = 0.85 + level * 0.07, a = G.rnd(-0.5, 0.5);
+    ball.vx = Math.sin(a) * sp; ball.vy = -Math.cos(a) * sp;
+  }
+  function start() {
+    pw = 0.22; px = target = 0.5; score = 0; lives = 3; level = 0; playing = true;
+    build(); stick(); G.score(score); G.showBest(); G.hide(); lifeText();
+  }
+  function lifeText() { G.showBest('❤️'.repeat(lives) + (G.getBest() ? '  🏆 ' + G.getBest() : '')); }
+
+  G.pointer((type, x) => { target = Math.max(pw / 2, Math.min(W - pw / 2, x)); if (type === 'up') launch(); });
+  G.onKey = (k) => { if (k === ' ' || k === 'ArrowUp') launch(); };
+
+  function update(dt) {
+    if (G.keys.ArrowLeft) target = Math.max(pw / 2, target - 1.3 * dt);
+    if (G.keys.ArrowRight) target = Math.min(W - pw / 2, target + 1.3 * dt);
+    px += (target - px) * Math.min(1, dt * 25);
+    if (stuck) { ball.x = px; return; }
+    // кілька малих кроків, щоб м'яч не «проскакував» цеглинки
+    const n = 4;
+    for (let i = 0; i < n; i++) {
+      ball.x += ball.vx * dt / n; ball.y += ball.vy * dt / n;
+      if (ball.x < R) { ball.x = R; ball.vx = Math.abs(ball.vx); }
+      if (ball.x > W - R) { ball.x = W - R; ball.vx = -Math.abs(ball.vx); }
+      if (ball.y < R) { ball.y = R; ball.vy = Math.abs(ball.vy); }
+      // ракетка
+      if (ball.vy > 0 && ball.y + R >= PY - PH / 2 && ball.y < PY + PH && Math.abs(ball.x - px) < pw / 2 + R) {
+        const off = Math.max(-1, Math.min(1, (ball.x - px) / (pw / 2)));
+        const sp = Math.min(1.9, Math.hypot(ball.vx, ball.vy) * 1.01);
+        ball.vx = Math.sin(off * 1.05) * sp; ball.vy = -Math.cos(off * 1.05) * sp; ball.y = PY - PH / 2 - R;
+        G.haptic('light');
+      }
+      // цеглинки
+      for (const b of bricks) {
+        if (b.hp <= 0) continue;
+        const nx = Math.max(b.x, Math.min(ball.x, b.x + b.w)), ny = Math.max(b.y, Math.min(ball.y, b.y + b.h));
+        if ((ball.x - nx) ** 2 + (ball.y - ny) ** 2 > R * R) continue;
+        const fromSide = nx === b.x || nx === b.x + b.w;
+        const fromTopBottom = ny === b.y || ny === b.y + b.h;
+        if (fromSide && !fromTopBottom) ball.vx *= -1; else ball.vy *= -1;
+        b.hp--; score += b.hp ? 5 : 10; G.score(score); G.haptic(b.hp ? 'light' : 'medium');
+        break;
+      }
+    }
+    if (ball.y > H + R) {
+      lives--; G.haptic('heavy'); lifeText();
+      if (lives <= 0) return over(); stick();
+    }
+    if (bricks.every((b) => b.hp <= 0)) {
+      level++; score += 50; G.score(score); G.notify('success'); build(); stick();
+      playing = false;
+      G.show({ icon: '✨', title: `Рівень ${level + 1}`, text: 'Цеглинок більше, м\'яч швидший.',
+               buttons: [{ label: '▶️ Далі', fn: () => { playing = true; G.hide(); } }] });
+    }
+  }
+  function over() {
+    playing = false; G.notify('error');
+    const rec = G.saveBest(score);
+    G.show({ icon: rec ? '🏆' : '🧱', title: rec ? 'Новий рекорд!' : 'Гру закінчено',
+             text: `Рахунок: ${score} · рівень ${level + 1}`, buttons: [{ label: '🔁 Ще раз', fn: start }] });
+  }
+
+  function draw() {
+    G.begin();
+    for (const b of bricks) {
+      if (b.hp <= 0) continue;
+      c.globalAlpha = b.hp > 1 ? 1 : 0.88; c.fillStyle = b.color; G.rrect(b.x, b.y, b.w, b.h, 0.008); c.fill();
+      if (b.hp > 1) { c.strokeStyle = '#fff'; c.lineWidth = 0.005; c.stroke(); }
+    }
+    c.globalAlpha = 1;
+    c.shadowColor = '#ff3d8b'; c.shadowBlur = G.px(12);
+    c.fillStyle = G.grad(px - pw / 2, 0, px + pw / 2, 0); G.rrect(px - pw / 2, PY - PH / 2, pw, PH, PH / 2); c.fill();
+    c.shadowColor = '#fff'; c.fillStyle = '#fff'; c.beginPath(); c.arc(ball.x, ball.y, R, 0, Math.PI * 2); c.fill();
+    c.shadowBlur = 0;
+    if (stuck && playing && !G.shown()) G.text('Торкнись, щоб запустити м\'яч', W / 2, H * 0.72, 0.04, 'rgba(255,255,255,.7)', 'center', 700);
+  }
+
+  start(); playing = false;
+  G.show({ icon: '🧱', title: 'Цеглинки', text: 'Води пальцем — рухається платформа. Розбий усі цеглинки й не впусти м\'яч.',
+           buttons: [{ label: '▶️ Грати', fn: () => { start(); } }] });
+  G.loop((dt) => { if (playing && !G.shown()) update(dt); draw(); });
+})();
+</script>
+</body></html>

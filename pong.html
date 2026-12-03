@@ -86,7 +86,8 @@
     ui.msg.textContent = msg || ''; ui.sub.textContent = sub || '';
     ui.spin.classList.toggle('hidden', !spin);
   }
-  ui.close.onclick = () => (tg ? tg.close() : history.back());
+  ui.close.onclick = () => { try { peer && peer.destroy(); } catch (e) {} tg ? tg.close() : history.back(); };
+  if (tg && tg.BackButton) { tg.BackButton.show(); tg.BackButton.onClick(() => ui.close.onclick()); }
 
   let scale = 300, dpr = Math.max(1, window.devicePixelRatio || 1);
   function resize() {
@@ -116,7 +117,10 @@
     target = Math.min(1 - PW / 2, Math.max(PW / 2, (t.clientX - r.left) / r.width));
   }
   for (const ev of ['pointerdown', 'pointermove', 'touchstart', 'touchmove'])
-    addEventListener(ev, (e) => { move(e); if (e.cancelable && ev.startsWith('touch')) e.preventDefault(); }, { passive: false });
+    addEventListener(ev, (e) => {
+      if (e.target.closest && e.target.closest('button')) return;   // кнопки «Вийти»/«Реванш» мають натискатися
+      move(e); if (e.cancelable && ev.startsWith('touch')) e.preventDefault();
+    }, { passive: false });
   const keys = {};
   addEventListener('keydown', (e) => keys[e.key] = true);
   addEventListener('keyup', (e) => keys[e.key] = false);

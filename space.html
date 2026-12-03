@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Космічна оборона · Безліч</title>
+<link rel="stylesheet" href="g.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head><body>
+<script src="g.js"></script>
+<script>
+(() => {
+  const W = 1, H = 1.5;
+  const c = G.setup({ key: 'space', title: '👾 Космічна оборона', W, H });
+  const SY = H - 0.09, COLORS = ['#ff3d8b', '#ff7d4d', '#ffc23d', '#b06bff', '#6b8cff'];
+  let sx, target, shots, bombs, aliens, dirX, alienSpeed, fireT, score, lives, wave, playing, hurtT, parts;
+  const stars = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random() * H, s: G.rnd(0.02, 0.08) }));
+
+  function makeWave() {
+    aliens = [];
+    const rows = Math.min(3 + wave, 5), cols = 6;
+    for (let r = 0; r < rows; r++) for (let col = 0; col < cols; col++)
+      aliens.push({ x: 0.14 + col * 0.13, y: 0.14 + r * 0.095, r, alive: true });
+    dirX = 1; alienSpeed = 0.09 + wave * 0.025; shots = []; bombs = [];
+  }
+  function start() {
+    sx = target = 0.5; score = 0; lives = 3; wave = 0; fireT = 0; hurtT = 0; parts = []; playing = true;
+    makeWave(); G.score(0); lifeText(); G.hide();
+  }
+  function lifeText() { G.showBest('❤️'.repeat(Math.max(0, lives)) + (G.getBest() ? '  🏆 ' + G.getBest() : '')); }
+  G.pointer((type, x) => { target = Math.max(0.06, Math.min(W - 0.06, x)); });
+
+  function boom(x, y, color) {
+    for (let i = 0; i < 12; i++) { const a = Math.random() * 7, v = G.rnd(0.1, 0.4);
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.5, color }); }
+  }
+
+  function update(dt) {
+    if (G.keys.ArrowLeft) target = Math.max(0.06, target - 1.2 * dt);
+    if (G.keys.ArrowRight) target = Math.min(W - 0.06, target + 1.2 * dt);
+    sx += (target - sx) * Math.min(1, dt * 18);
+    hurtT = Math.max(0, hurtT - dt);
+    // автострільба
+    fireT -= dt;
+    if (fireT <= 0) { fireT = 0.38; shots.push({ x: sx, y: SY - 0.04 }); }
+    for (const s of shots) s.y -= 1.4 * dt;
+    shots = shots.filter((s) => s.y > -0.05);
+    // прибульці
+    const live = aliens.filter((a) => a.alive);
+    const speedUp = 1 + (1 - live.length / aliens.length) * 1.6;
+    let edge = false;
+    for (const a of live) { a.x += dirX * alienSpeed * speedUp * dt; if (a.x < 0.06 || a.x > W - 0.06) edge = true; }
+    if (edge) { dirX *= -1; for (const a of live) { a.y += 0.035; a.x += dirX * 0.004; } }
+    // бомби
+    if (live.length && Math.random() < dt * (0.7 + wave * 0.25)) {
+      const a = live[Math.floor(Math.random() * live.length)];
+      bombs.push({ x: a.x, y: a.y + 0.03 });
+    }
+    for (const b of bombs) b.y += (0.45 + wave * 0.04) * dt;
+    bombs = bombs.filter((b) => b.y < H + 0.05);
+    // влучання
+    for (const s of shots) for (const a of live) {
+      if (a.alive && Math.abs(s.x - a.x) < 0.045 && Math.abs(s.y - a.y) < 0.035) {
+        a.alive = false; s.y = -1; score += 10 * (5 - Math.min(a.r, 4)); G.score(score); G.haptic('light');
+        boom(a.x, a.y, COLORS[a.r % COLORS.length]);
+      }
+    }
+    for (const b of bombs) {
+      if (hurtT <= 0 && Math.abs(b.x - sx) < 0.05 && Math.abs(b.y - SY) < 0.03) {
+        b.y = H + 1; lives--; hurtT = 1.2; lifeText(); G.haptic('heavy'); boom(sx, SY, '#fff');
+        if (lives <= 0) return over();
+      }
+    }
+    if (live.some((a) => a.y > SY - 0.07)) { lives = 0; return over(); }
+    for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+    parts = parts.filter((p) => p.life > 0);
+    if (!aliens.some((a) => a.alive)) {
+      wave++; score += 100; G.score(score); G.notify('success'); playing = false;
+      G.show({ icon: '🚀', title: `Хвиля ${wave + 1}`, text: 'Прибульців більше, і вони швидші.',
+               buttons: [{ label: '▶️ Далі', fn: () => { makeWave(); playing = true; G.hide(); } }] });
+    }
+  }
+  function over() {
+    playing = false; G.notify('error');
+    const rec = G.saveBest(score);
+    setTimeout(() => G.show({ icon: rec ? '🏆' : '💫', title: rec ? 'Новий рекорд!' : 'Оборону прорвано',
+      text: `Рахунок: ${score} · хвиля ${wave + 1}`, buttons: [{ label: '🔁 Ще раз', fn: start }] }), 400);
+  }
+
+  function alien(a, t) {
+    const col = COLORS[a.r % COLORS.length], w = Math.sin(t / 200 + a.x * 10) * 0.006;
+    c.fillStyle = col; c.shadowColor = col; c.shadowBlur = G.px(8);
+    c.beginPath(); c.arc(a.x, a.y, 0.03, Math.PI, 0); c.lineTo(a.x + 0.03, a.y + 0.012); c.lineTo(a.x - 0.03, a.y + 0.012); c.fill();
+    c.shadowBlur = 0; c.strokeStyle = col; c.lineWidth = 0.006; c.lineCap = 'round';
+    for (let i = -1; i <= 1; i++) { c.beginPath(); c.moveTo(a.x + i * 0.018, a.y + 0.012);
+      c.quadraticCurveTo(a.x + i * 0.022 + w, a.y + 0.03, a.x + i * 0.016 - w, a.y + 0.045); c.stroke(); }
+    c.fillStyle = '#1b0b2e'; c.beginPath(); c.arc(a.x - 0.011, a.y - 0.006, 0.006, 0, 7); c.arc(a.x + 0.011, a.y - 0.006, 0.006, 0, 7); c.fill();
+  }
+  function draw(t, dt) {
+    G.begin();
+    c.fillStyle = '#fff';
+    for (const s of stars) { s.y += s.s * dt; if (s.y > H) s.y = 0; c.globalAlpha = s.s * 6; c.fillRect(s.x, s.y, 0.004, 0.004); }
+    c.globalAlpha = 1;
+    for (const a of aliens) if (a.alive) alien(a, t);
+    c.fillStyle = '#ffc23d'; for (const s of shots) { G.rrect(s.x - 0.004, s.y - 0.02, 0.008, 0.04, 0.004); c.fill(); }
+    c.fillStyle = '#ff3d8b'; for (const b of bombs) { c.beginPath(); c.arc(b.x, b.y, 0.011, 0, 7); c.fill(); }
+    for (const p of parts) { c.globalAlpha = p.life * 2; c.fillStyle = p.color; c.fillRect(p.x, p.y, 0.008, 0.008); }
+    c.globalAlpha = hurtT > 0 && Math.floor(t / 100) % 2 ? 0.3 : 1;
+    // корабель
+    c.shadowColor = '#ff3d8b'; c.shadowBlur = G.px(12); c.fillStyle = G.grad(sx - 0.05, 0, sx + 0.05, 0);
+    c.beginPath(); c.moveTo(sx, SY - 0.045); c.lineTo(sx + 0.05, SY + 0.025); c.lineTo(sx, SY + 0.01); c.lineTo(sx - 0.05, SY + 0.025); c.fill();
+    c.shadowBlur = 0; c.globalAlpha = 1;
+    c.fillStyle = 'rgba(255,154,61,.8)'; c.beginPath(); c.arc(sx, SY + 0.02 + Math.random() * 0.01, 0.008, 0, 7); c.fill();
+  }
+
+  start(); playing = false;
+  G.show({ icon: '👾', title: 'Космічна оборона', text: 'Води пальцем — корабель стріляє сам. Не дай прибульцям дістатися до тебе.',
+           buttons: [{ label: '▶️ Грати', fn: start }] });
+  G.loop((dt, t) => { if (playing && !G.shown()) update(dt); draw(t, G.shown() ? 0 : dt); });
+})();
+</script>
+</body></html>

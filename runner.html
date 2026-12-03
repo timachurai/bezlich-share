@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Біжи! · Безліч</title>
+<link rel="stylesheet" href="g.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head><body>
+<script src="g.js"></script>
+<script>
+(() => {
+  const W = 1, H = 1.2;
+  const c = G.setup({ key: 'runner', title: '🏃 Біжи!', W, H });
+  const GY = H * 0.72, PX = 0.18, PW = 0.07, PH = 0.09, GRAV = 4.2, JUMP = -1.45;
+  let py, vy, holding, obs, speed, dist, state, nextIn, hills;
+  hills = Array.from({ length: 6 }, (_, i) => ({ x: i * 0.3, h: G.rnd(0.05, 0.16) }));
+
+  function reset() { py = GY; vy = 0; obs = []; speed = 0.55; dist = 0; nextIn = 0.8; state = 'play'; G.score(0); G.hide(); }
+  const onGround = () => py >= GY - 1e-4;
+  function jump() { if (state === 'play' && onGround()) { vy = JUMP; holding = true; G.haptic('light'); } }
+  G.pointer((type) => { if (type === 'down') jump(); if (type === 'up') holding = false; });
+  G.onKey = (k) => { if (k === ' ' || k === 'ArrowUp') jump(); };
+  addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'ArrowUp') holding = false; });
+
+  function spawn() {
+    const r = Math.random();
+    if (dist > 60 && r < 0.28) {
+      // летюча платівка: низька — перестрибни, висока — пробіжи під нею (не стрибай!)
+      const high = Math.random() < 0.5;
+      obs.push({ kind: 'disc', x: W + 0.05, y: high ? GY - PH - 0.06 : GY - 0.035, w: 0.06, h: 0.03 });
+    } else {
+      const n = r > 0.8 && dist > 30 ? 2 : 1;
+      for (let i = 0; i < n; i++)
+        obs.push({ kind: 'amp', x: W + 0.05 + i * 0.065, y: GY, w: 0.055, h: G.rnd(0.05, 0.085) });
+    }
+    nextIn = G.rnd(0.75, 1.5) * Math.max(0.65, 1 - dist / 2000);
+  }
+
+  function update(dt) {
+    speed = Math.min(1.25, 0.55 + dist / 900);
+    dist += speed * dt * 40; G.score(Math.floor(dist));
+    // стрибок: тримаєш довше — летиш вище
+    vy += GRAV * (holding && vy < 0 ? 0.55 : 1) * dt; py = Math.min(GY, py + vy * dt);
+    if (onGround()) vy = 0;
+    nextIn -= dt; if (nextIn <= 0) spawn();
+    for (const o of obs) o.x -= speed * dt;
+    obs = obs.filter((o) => o.x > -0.1);
+    for (const h of hills) { h.x -= speed * 0.2 * dt; if (h.x < -0.3) { h.x += 1.8; h.h = G.rnd(0.05, 0.16); } }
+    // зіткнення (трохи поблажливо)
+    const L = PX - PW / 2 + 0.01, R = PX + PW / 2 - 0.01, T = py - PH + 0.012, B = py;
+    for (const o of obs) {
+      const oL = o.x - o.w / 2, oR = o.x + o.w / 2, oT = o.kind === 'amp' ? o.y - o.h : o.y - o.h / 2, oB = o.kind === 'amp' ? o.y : o.y + o.h / 2;
+      if (R > oL && L < oR && B > oT && T < oB) return over();
+    }
+  }
+  function over() {
+    state = 'over'; G.haptic('heavy'); G.notify('error');
+    const s = Math.floor(dist), rec = G.saveBest(s);
+    setTimeout(() => G.show({ icon: rec ? '🏆' : '💥', title: rec ? 'Новий рекорд!' : 'Спіткнувся(-лась)!',
+      text: `Пробіг: ${s} м`, buttons: [{ label: '🔁 Ще раз', fn: reset }] }), 350);
+  }
+
+  function draw(t) {
+    G.begin();
+    // пагорби на фоні
+    c.fillStyle = 'rgba(176,107,255,.14)';
+    for (const h of hills) { c.beginPath(); c.ellipse(h.x, GY, 0.2, h.h, 0, Math.PI, 0); c.fill(); }
+    // земля
+    c.fillStyle = G.grad(0, 0, W, 0); c.fillRect(0, GY, W, 0.006);
+    c.fillStyle = 'rgba(255,255,255,.25)';
+    for (let i = 0; i < 14; i++) { const x = ((i * 0.13 - dist * 0.0125) % 1.82 + 1.82) % 1.82 - 0.05; c.fillRect(x, GY + 0.03 + (i % 3) * 0.02, 0.03, 0.004); }
+    // перешкоди
+    for (const o of obs) {
+      if (o.kind === 'amp') {          // колонка
+        c.fillStyle = '#2b2046'; G.rrect(o.x - o.w / 2, o.y - o.h, o.w, o.h, 0.008); c.fill();
+        c.strokeStyle = '#ff7d4d'; c.lineWidth = 0.004; c.stroke();
+        c.fillStyle = '#ff7d4d'; c.beginPath(); c.arc(o.x, o.y - o.h * 0.42, Math.min(o.w, o.h) * 0.28, 0, 7); c.fill();
+        c.fillStyle = '#2b2046'; c.beginPath(); c.arc(o.x, o.y - o.h * 0.42, Math.min(o.w, o.h) * 0.1, 0, 7); c.fill();
+      } else {                           // платівка
+        c.save(); c.translate(o.x, o.y); c.rotate(t / 120);
+        c.fillStyle = '#111'; c.beginPath(); c.ellipse(0, 0, o.w / 2, o.w / 2, 0, 0, 7); c.fill();
+        c.fillStyle = '#ff3d8b'; c.beginPath(); c.arc(0, 0, o.w * 0.17, 0, 7); c.fill();
+        c.strokeStyle = 'rgba(255,255,255,.25)'; c.lineWidth = 0.002; c.beginPath(); c.arc(0, 0, o.w * 0.35, 0, 2); c.stroke();
+        c.restore();
+      }
+    }
+    // герой: помаранчевий кругляш з ногами
+    const run = onGround() && state === 'play' ? Math.sin(t / 55) : 0.6;
+    c.strokeStyle = '#ff9a3d'; c.lineWidth = 0.012; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(PX - 0.012, py - 0.025); c.lineTo(PX - 0.012 + run * 0.018, py); c.stroke();
+    c.beginPath(); c.moveTo(PX + 0.012, py - 0.025); c.lineTo(PX + 0.012 - run * 0.018, py); c.stroke();
+    c.shadowColor = '#ff3d8b'; c.shadowBlur = G.px(12);
+    c.fillStyle = G.grad(PX - PW / 2, py - PH, PX + PW / 2, py, '#ffc23d', '#ff3d8b');
+    G.rrect(PX - PW / 2, py - PH, PW, PH - 0.02, 0.03); c.fill(); c.shadowBlur = 0;
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(PX + 0.014, py - PH + 0.025, 0.011, 0, 7); c.fill();
+    c.fillStyle = '#1b0b2e'; c.beginPath(); c.arc(PX + 0.018, py - PH + 0.025, 0.005, 0, 7); c.fill();
+    if (state === 'over') { c.strokeStyle = '#1b0b2e'; c.lineWidth = 0.003;
+      c.beginPath(); c.moveTo(PX + 0.008, py - PH + 0.019); c.lineTo(PX + 0.022, py - PH + 0.031); c.stroke(); }
+    G.text('Тримай довше — стрибнеш вище. Під високими платівками — пробігай!', W / 2, H - 0.12, 0.028, 'rgba(255,255,255,.45)', 'center', 600);
+  }
+
+  reset(); state = 'idle';
+  G.show({ icon: '🏃', title: 'Біжи!', text: 'Торкнись — стрибок. Перестрибуй колонки й низькі платівки, а під високими — пробігай.',
+           buttons: [{ label: '▶️ Грати', fn: reset }] });
+  G.loop((dt, t) => { if (state === 'play' && !G.shown()) update(dt); draw(t); });
+})();
+</script>
+</body></html>

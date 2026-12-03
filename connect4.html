@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>4 в ряд · Безліч</title>
+<link rel="stylesheet" href="g.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head><body>
+<script src="g.js"></script>
+<script>
+(() => {
+  const COLS = 7, ROWS = 6;
+  const c = G.setup({ key: 'c4', title: '🔴 4 в ряд', W: COLS, H: ROWS + 1.1 });
+  const role = G.q.get('role');                    // host | guest | (нема) — гра з ботом
+  const online = role === 'host' || role === 'guest';
+  let board, turn, gameNo = 0, winner = 0, winCells = [], anim = null, hover = -1, wins = 0, losses = 0;
+  let oppName = online ? 'Суперник' : '🤖 Бот', meAgain = false, oppAgain = false, net = null;
+
+  function updateTop() {
+    G.score(wins, losses);
+    G.showBest(winner ? '' : turn === 1 ? '👉 Твій хід' : online ? `⏳ Хід: ${oppName}` : '🤖 думає…');
+  }
+  function newGame() {
+    board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+    winner = 0; winCells = []; anim = null; meAgain = oppAgain = false;
+    // хто ходить першим — по черзі; в онлайні першу гру починає господар
+    const hostStarts = gameNo % 2 === 0;
+    turn = online ? ((role === 'host') === hostStarts ? 1 : 2) : (hostStarts ? 1 : 2);
+    gameNo++; G.hide(); updateTop();
+    if (!online && turn === 2) setTimeout(aiMove, 500);
+  }
+
+  const dropRow = (b, col) => { for (let r = ROWS - 1; r >= 0; r--) if (!b[r][col]) return r; return -1; };
+  function lineAt(b, r, col) {
+    const p = b[r][col]; if (!p) return null;
+    for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+      const cells = [[r, col]];
+      for (const s of [1, -1]) {
+        let rr = r + dr * s, cc = col + dc * s;
+        while (rr >= 0 && rr < ROWS && cc >= 0 && cc < COLS && b[rr][cc] === p) { cells.push([rr, cc]); rr += dr * s; cc += dc * s; }
+      }
+      if (cells.length >= 4) return cells;
+    }
+    return null;
+  }
+
+  function play(col, who) {
+    if (winner || anim || turn !== who) return false;
+    const r = dropRow(board, col); if (r < 0) return false;
+    anim = { col, r, who, y: -0.5 };
+    if (who === 1 && online) net.send({ t: 'mv', c: col });
+    G.haptic('light');
+    return true;
+  }
+  function landed() {
+    const { col, r, who } = anim; board[r][col] = who; anim = null;
+    const line = lineAt(board, r, col);
+    if (line) { winner = who; winCells = line; }
+    else if (board[0].every((x) => x)) winner = 3;
+    else turn = 3 - who;
+    updateTop();
+    if (winner) return finish();
+    if (!online && turn === 2) setTimeout(aiMove, 350);
+  }
+  function finish() {
+    if (winner === 1) { wins++; G.notify('success'); } else if (winner === 2) { losses++; G.notify('error'); }
+    updateTop();
+    setTimeout(() => G.show({
+      icon: winner === 1 ? '🏆' : winner === 2 ? '😵' : '🤝',
+      title: winner === 1 ? 'Перемога!' : winner === 2 ? (online ? `Переміг(-ла) ${oppName}` : 'Бот переміг') : 'Нічия',
+      text: `Рахунок: ${wins} : ${losses}`,
+      buttons: [{ label: '🔁 Ще партію', fn: again }],
+    }), 900);
+  }
+  function again() {
+    if (!online) return newGame();
+    meAgain = true; net.send({ t: 'again' });
+    if (oppAgain) newGame(); else G.show({ spin: true, title: 'Чекаємо на суперника…', text: 'Він має теж натиснути «Ще партію».' });
+  }
+
+  // ---------- бот: мінімакс з відсіканням ----------
+  function scoreWindow(w) {
+    const me = w.filter((x) => x === 2).length, opp = w.filter((x) => x === 1).length, empty = w.filter((x) => !x).length;
+    if (me === 4) return 1000; if (me === 3 && empty === 1) return 6; if (me === 2 && empty === 2) return 2;
+    if (opp === 3 && empty === 1) return -8; if (opp === 2 && empty === 2) return -1; return 0;
+  }
+  function evaluate(b) {
+    let s = 0;
+    for (let r = 0; r < ROWS; r++) s += (b[r][3] === 2 ? 3 : b[r][3] === 1 ? -3 : 0);
+    for (let r = 0; r < ROWS; r++) for (let col = 0; col < COLS; col++)
+      for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+        const er = r + dr * 3, ec = col + dc * 3;
+        if (er < 0 || er >= ROWS || ec < 0 || ec >= COLS) continue;
+        s += scoreWindow([0, 1, 2, 3].map((i) => b[r + dr * i][col + dc * i]));
+      }
+    return s;
+  }
+  const ORDER = [3, 2, 4, 1, 5, 0, 6];
+  function minimax(b, depth, a, beta, maxing) {
+    let any = false, best = maxing ? -Infinity : Infinity;
+    for (const col of ORDER) {
+      const r = dropRow(b, col); if (r < 0) continue; any = true;
+      b[r][col] = maxing ? 2 : 1;
+      let v;
+      if (lineAt(b, r, col)) v = maxing ? 100000 + depth : -100000 - depth;
+      else if (depth === 0) v = evaluate(b);
+      else v = minimax(b, depth - 1, a, beta, !maxing);
+      b[r][col] = 0;
+      if (maxing) { best = Math.max(best, v); a = Math.max(a, v); } else { best = Math.min(best, v); beta = Math.min(beta, v); }
+      if (a >= beta) break;
+    }
+    return any ? best : 0;
+  }
+  function aiMove() {
+    if (winner || turn !== 2) return;
+    let bestCol = 3, best = -Infinity;
+    for (const col of ORDER) {
+      const r = dropRow(board, col); if (r < 0) continue;
+      board[r][col] = 2;
+      const v = lineAt(board, r, col) ? 1e9 : minimax(board, 4, -Infinity, Infinity, false) + Math.random() * 3;
+      board[r][col] = 0;
+      if (v > best) { best = v; bestCol = col; }
+    }
+    play(bestCol, 2);
+  }
+
+  // ---------- дотики ----------
+  G.pointer((type, x) => {
+    const col = Math.max(0, Math.min(COLS - 1, Math.floor(x)));
+    hover = col;
+    if (type === 'up') { play(col, 1); hover = -1; }
+  });
+  G.onKey = (k) => { if (k >= '1' && k <= '7') play(+k - 1, 1); };
+
+  // ---------- мережа ----------
+  if (online) {
+    net = G.net({
+      game: 'c4',
+      onStatus: (title, text, spin) => G.show({ spin, title, text }),
+      onOpen: () => { if (!board || winner || board.every((row) => row.every((x) => !x))) { gameNo = 0; newGame(); } else G.hide(); },
+      onData: (m) => {
+        if (m.t === 'hi') { oppName = String(m.name || 'Суперник').slice(0, 24); updateTop(); }
+        else if (m.t === 'mv') play(+m.c, 2);
+        else if (m.t === 'again') { oppAgain = true; if (meAgain) newGame(); }
+      },
+      onLost: () => G.show({ spin: true, title: 'Суперник зник зі зв\'язку…', text: role === 'guest' ? 'Пробуємо з\'єднатися знову.' : 'Якщо повернеться — гра продовжиться.' }),
+    });
+  }
+
+  // ---------- малювання ----------
+  const TOP = 1.1;
+  function disc(x, y, who, alpha = 1) {
+    c.globalAlpha = alpha;
+    c.fillStyle = who === 1 ? G.grad(x - .4, y - .4, x + .4, y + .4, '#ffc23d', '#ff7d4d') : G.grad(x - .4, y - .4, x + .4, y + .4, '#ff6fae', '#c2187a');
+    c.beginPath(); c.arc(x, y, 0.4, 0, 7); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.18)'; c.beginPath(); c.arc(x - 0.1, y - 0.12, 0.14, 0, 7); c.fill();
+    c.globalAlpha = 1;
+  }
+  function draw(dt) {
+    G.begin();
+    // підказка зверху: куди впаде фішка
+    if (!winner && turn === 1 && !anim && hover >= 0 && !G.shown()) disc(hover + .5, TOP / 2, 1, 0.55);
+    // дошка
+    c.fillStyle = '#2a1d63'; G.rrect(0, TOP, COLS, ROWS, 0.35); c.fill();
+    for (let r = 0; r < ROWS; r++) for (let col = 0; col < COLS; col++) {
+      const x = col + .5, y = TOP + r + .5;
+      if (board[r][col]) disc(x, y, board[r][col]);
+      else { c.fillStyle = '#120c2c'; c.beginPath(); c.arc(x, y, 0.4, 0, 7); c.fill(); }
+    }
+    if (anim) {
+      anim.v = (anim.v || 0) + 30 * dt; anim.y += anim.v * dt;
+      const ty = anim.r + .5;
+      if (anim.y >= ty) { anim.y = ty; landed(); }
+      else disc(anim.col + .5, TOP + anim.y, anim.who);
+    }
+    if (winCells.length) {
+      c.strokeStyle = '#fff'; c.lineWidth = 0.08; c.lineCap = 'round';
+      c.shadowColor = '#fff'; c.shadowBlur = G.px(10);
+      const s = winCells.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      c.beginPath(); c.moveTo(s[0][1] + .5, TOP + s[0][0] + .5); c.lineTo(s[s.length - 1][1] + .5, TOP + s[s.length - 1][0] + .5); c.stroke();
+      c.shadowBlur = 0;
+    }
+  }
+
+  board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+  if (!online) {
+    G.show({ icon: '🔴', title: '4 в ряд', text: 'Кидай фішки в стовпчики. Збери чотири свої в ряд — по горизонталі, вертикалі чи діагоналі.',
+             buttons: [{ label: '▶️ Грати з ботом', fn: newGame }] });
+  }
+  G.loop((dt) => draw(dt));
+})();
+</script>
+</body></html>

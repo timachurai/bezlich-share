@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Пташка · Безліч</title>
+<link rel="stylesheet" href="g.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head><body>
+<script src="g.js"></script>
+<script>
+(() => {
+  const W = 1, H = 1.6;
+  const c = G.setup({ key: 'bird', title: '🐤 Пташка', W, H });
+  const BX = 0.3, BR = 0.04, GRAV = 2.6, FLAP = -0.95, PIPE_W = 0.16, GROUND = H - 0.08;
+  let by, vy, pipes, score, speed, gap, state, t0, stars;
+
+  stars = Array.from({ length: 50 }, () => ({ x: Math.random(), y: Math.random() * H * 0.8, r: G.rnd(0.002, 0.006) }));
+  function reset() {
+    by = H * 0.45; vy = 0; pipes = []; score = 0; speed = 0.42; gap = 0.42; state = 'ready'; G.score(0);
+  }
+  function flap() {
+    if (G.shown()) return;
+    if (state === 'ready') { state = 'play'; spawn(1.2); }
+    if (state !== 'play') return;
+    vy = FLAP; G.haptic('light');
+  }
+  function spawn(x) {
+    const top = G.rnd(0.18, GROUND - gap - 0.12);
+    pipes.push({ x, top, passed: false });
+  }
+  G.pointer((type) => { if (type === 'down') flap(); });
+  G.onKey = (k) => { if (k === ' ' || k === 'ArrowUp') flap(); };
+
+  function update(dt) {
+    if (state === 'ready') { by = H * 0.45 + Math.sin(performance.now() / 300) * 0.02; return; }
+    if (state !== 'play') return;
+    vy = Math.min(1.6, vy + GRAV * dt); by += vy * dt;
+    for (const p of pipes) p.x -= speed * dt;
+    if (pipes.length && pipes[0].x < -PIPE_W) pipes.shift();
+    const last = pipes[pipes.length - 1];
+    if (!last || last.x < W - 0.55) spawn(W + 0.05);
+    for (const p of pipes) {
+      if (!p.passed && p.x + PIPE_W < BX) {
+        p.passed = true; score++; G.score(score); G.haptic('medium');
+        speed = Math.min(0.75, speed + 0.012); gap = Math.max(0.3, gap - 0.006);
+      }
+      const inX = BX + BR * 0.8 > p.x && BX - BR * 0.8 < p.x + PIPE_W;
+      if (inX && (by - BR * 0.8 < p.top || by + BR * 0.8 > p.top + gap)) return over();
+    }
+    if (by + BR > GROUND || by < -0.1) return over();
+  }
+  function over() {
+    state = 'over'; G.haptic('heavy'); G.notify('error');
+    const rec = G.saveBest(score);
+    setTimeout(() => G.show({ icon: rec ? '🏆' : '🪶', title: rec ? 'Новий рекорд!' : 'Ой!',
+      text: `Пролетів(-ла): ${score}`, buttons: [{ label: '🔁 Ще раз', fn: () => { reset(); G.hide(); } }] }), 450);
+  }
+
+  function draw(t) {
+    G.begin();
+    c.fillStyle = 'rgba(255,255,255,.7)';
+    for (const s of stars) { c.globalAlpha = 0.4 + 0.4 * Math.sin(t / 600 + s.x * 20); c.beginPath(); c.arc(s.x, s.y, s.r, 0, 7); c.fill(); }
+    c.globalAlpha = 1;
+    // місяць
+    c.fillStyle = 'rgba(255,220,180,.18)'; c.beginPath(); c.arc(0.78, 0.25, 0.09, 0, 7); c.fill();
+    // колони
+    for (const p of pipes) {
+      const g = G.grad(p.x, 0, p.x + PIPE_W, 0, '#6b4dff', '#b06bff');
+      c.fillStyle = g;
+      G.rrect(p.x, -0.05, PIPE_W, p.top + 0.05, 0.02); c.fill();
+      G.rrect(p.x, p.top + gap, PIPE_W, GROUND - p.top - gap, 0.02); c.fill();
+      c.fillStyle = 'rgba(255,255,255,.18)';
+      G.rrect(p.x - 0.012, p.top - 0.04, PIPE_W + 0.024, 0.04, 0.012); c.fill();
+      G.rrect(p.x - 0.012, p.top + gap, PIPE_W + 0.024, 0.04, 0.012); c.fill();
+    }
+    // земля
+    c.fillStyle = 'rgba(255,255,255,.08)'; c.fillRect(0, GROUND, W, H - GROUND);
+    c.fillStyle = G.grad(0, 0, W, 0); c.fillRect(0, GROUND, W, 0.006);
+    // пташка: кругла, помаранчева, з крилом
+    const ang = state === 'ready' ? 0 : Math.max(-0.5, Math.min(1.1, vy * 0.9));
+    c.save(); c.translate(BX, by); c.rotate(ang);
+    c.shadowColor = '#ff9a3d'; c.shadowBlur = G.px(14);
+    c.fillStyle = G.grad(-BR, -BR, BR, BR, '#ffc23d', '#ff7d4d'); c.beginPath(); c.arc(0, 0, BR, 0, 7); c.fill();
+    c.shadowBlur = 0;
+    const wing = Math.sin(t / 60) * 0.015 * (state === 'over' ? 0 : 1);
+    c.fillStyle = '#ff3d8b'; c.beginPath(); c.ellipse(-0.012, 0.008 + wing, 0.022, 0.013, -0.3, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(0.015, -0.012, 0.012, 0, 7); c.fill();
+    c.fillStyle = '#1b0b2e'; c.beginPath(); c.arc(0.019, -0.012, 0.0055, 0, 7); c.fill();
+    c.fillStyle = '#ff5f6d'; c.beginPath(); c.moveTo(0.032, -0.002); c.lineTo(0.06, 0.006); c.lineTo(0.032, 0.014); c.fill();
+    c.restore();
+    if (state === 'ready' && !G.shown()) G.text('Торкайся, щоб летіти', W / 2, H * 0.62, 0.045, 'rgba(255,255,255,.75)', 'center', 700);
+  }
+
+  reset();
+  G.show({ icon: '🐤', title: 'Пташка', text: 'Кожен дотик — помах крилами. Пролітай між колонами якомога далі.',
+           buttons: [{ label: '▶️ Грати', fn: () => { reset(); G.hide(); } }] });
+  G.loop((dt, t) => { if (!G.shown()) update(dt); draw(t); });
+})();
+</script>
+</body></html>

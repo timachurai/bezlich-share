@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Змійка · Безліч</title>
+<link rel="stylesheet" href="g.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head><body>
+<script src="g.js"></script>
+<script>
+(() => {
+  const COLS = 15, ROWS = 19;
+  const c = G.setup({ key: 'snake', title: '🐍 Змійка', W: COLS, H: ROWS });
+  let snake, dir, queue, food, score, step, acc, alive, eaten;
+
+  function reset() {
+    snake = [{ x: 7, y: 12 }, { x: 7, y: 13 }, { x: 7, y: 14 }];
+    dir = { x: 0, y: -1 }; queue = []; score = 0; step = 0.17; acc = 0; alive = true; eaten = 0;
+    placeFood(); G.score(0); G.hide();
+  }
+  function placeFood() {
+    do { food = { x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS) }; }
+    while (snake.some((s) => s.x === food.x && s.y === food.y));
+  }
+  const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0],
+                 ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+  function turn(name) {
+    const d = DIRS[name]; if (!d || !alive) return;
+    const lastDir = queue.length ? queue[queue.length - 1] : dir;
+    if (d[0] === -lastDir.x && d[1] === -lastDir.y) return;      // не назад у себе
+    if (d[0] === lastDir.x && d[1] === lastDir.y) return;
+    if (queue.length < 3) queue.push({ x: d[0], y: d[1] });
+  }
+  G.swipe(turn); G.onKey = turn;
+
+  function tick() {
+    if (queue.length) dir = queue.shift();
+    const h = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+    const hitSelf = snake.slice(0, -1).some((s) => s.x === h.x && s.y === h.y);
+    if (h.x < 0 || h.y < 0 || h.x >= COLS || h.y >= ROWS || hitSelf) return over();
+    snake.unshift(h);
+    if (h.x === food.x && h.y === food.y) {
+      score++; eaten++; G.score(score); G.haptic('light'); placeFood();
+      step = Math.max(0.07, step * 0.97);
+    } else snake.pop();
+  }
+  function over() {
+    alive = false; G.haptic('heavy'); G.notify('error');
+    const rec = G.saveBest(score);
+    G.show({ icon: rec ? '🏆' : '💥', title: rec ? 'Новий рекорд!' : 'Змійка врізалась',
+             text: `Рахунок: ${score}`, buttons: [{ label: '🔁 Ще раз', fn: reset }] });
+  }
+
+  function draw(t) {
+    G.begin();
+    // сітка в шахову клітинку
+    c.fillStyle = 'rgba(255,255,255,.025)';
+    for (let y = 0; y < ROWS; y++) for (let x = (y % 2); x < COLS; x += 2) c.fillRect(x, y, 1, 1);
+    // їжа — пульсуюча зірочка
+    const p = 0.32 + Math.sin(t / 180) * 0.05;
+    c.shadowColor = '#ff3d8b'; c.shadowBlur = G.px(14);
+    c.fillStyle = '#ff3d8b'; c.beginPath(); c.arc(food.x + .5, food.y + .5, p, 0, Math.PI * 2); c.fill();
+    c.shadowBlur = 0;
+    // змійка: від помаранчевого до рожевого
+    snake.forEach((s, i) => {
+      const k = i / Math.max(1, snake.length - 1);
+      c.fillStyle = `rgb(${255},${Math.round(154 - 93 * k)},${Math.round(61 + 78 * k)})`;
+      G.rrect(s.x + .06, s.y + .06, .88, .88, .28); c.fill();
+    });
+    // очі
+    const h = snake[0], ex = dir.y !== 0 ? [.3, .7] : [.5, .5], ey = dir.x !== 0 ? [.3, .7] : [.5, .5];
+    c.fillStyle = '#1b0b2e';
+    for (let i = 0; i < 2; i++) {
+      const ox = h.x + (dir.x ? .5 + dir.x * .18 : ex[i]), oy = h.y + (dir.y ? .5 + dir.y * .18 : ey[i]);
+      c.beginPath(); c.arc(ox, oy, .1, 0, Math.PI * 2); c.fill();
+    }
+  }
+
+  reset();
+  G.show({ icon: '🐍', title: 'Змійка', text: 'Свайпай, щоб повернути. Їж рожеві зірочки й не врізайся в стіни та в себе.',
+           buttons: [{ label: '▶️ Грати', fn: () => { reset(); } }] });
+  G.loop((dt, t) => {
+    if (alive && !G.shown()) { acc += dt; while (acc >= step) { acc -= step; tick(); if (!alive) break; } }
+    draw(t);
+  });
+})();
+</script>
+</body></html>
