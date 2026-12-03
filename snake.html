@@ -8,12 +8,22 @@
 <script src="g.js"></script>
 <script>
 (() => {
-  const COLS = 15, ROWS = 19;
+  const COLS = 15;
+  let ROWS = 19;
   const c = G.setup({ key: 'snake', title: '🐍 Змійка', W: COLS, H: ROWS });
+  // кількість рядків — під форму екрана, щоб поле (і їжа) завжди було видно повністю
+  function fitGrid() {
+    const st = document.getElementById('stage').getBoundingClientRect();
+    const w = Math.max(100, st.width - 20), h = Math.max(100, st.height - 10);
+    ROWS = Math.max(12, Math.min(30, Math.floor(COLS * h / w)));
+    G.resize(COLS, ROWS);
+  }
   let snake, dir, queue, food, score, step, acc, alive, eaten;
 
   function reset() {
-    snake = [{ x: 7, y: 12 }, { x: 7, y: 13 }, { x: 7, y: 14 }];
+    fitGrid();
+    const sy = Math.floor(ROWS * 0.65);
+    snake = [{ x: 7, y: sy }, { x: 7, y: sy + 1 }, { x: 7, y: sy + 2 }];
     dir = { x: 0, y: -1 }; queue = []; score = 0; step = 0.17; acc = 0; alive = true; eaten = 0;
     placeFood(); G.score(0); G.hide();
   }
@@ -52,6 +62,7 @@
 
   function draw(t) {
     G.begin();
+    c.strokeStyle = 'rgba(255,61,139,.45)'; c.lineWidth = 0.08; G.rrect(0.04, 0.04, COLS - 0.08, ROWS - 0.08, 0.4); c.stroke();
     // сітка в шахову клітинку
     c.fillStyle = 'rgba(255,255,255,.025)';
     for (let y = 0; y < ROWS; y++) for (let x = (y % 2); x < COLS; x += 2) c.fillRect(x, y, 1, 1);

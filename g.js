@@ -36,11 +36,21 @@ window.G = (() => {
     G.cv = els.cv; G.ctx = els.cv.getContext('2d');
     G.showBest();
     addEventListener('resize', fit); fit();
+    // Telegram розгортає вікно не одразу — підганяємо ще раз, коли висота стабілізується
+    if (tg && tg.onEvent) tg.onEvent('viewportChanged', fit);
+    setTimeout(fit, 300); setTimeout(fit, 1200);
     return G.ctx;
   };
+  // Видима висота: у Telegram — стабільна висота вікна застосунку, інакше — вікно браузера
+  G.viewH = () => Math.min(window.innerHeight, (tg && tg.viewportStableHeight) || window.innerHeight);
+  G.viewW = () => window.innerWidth;
+  // змінити розмір поля (напр. змійка підлаштовує кількість клітинок під екран)
+  G.resize = (w, h) => { G.W = w; G.H = h; fit(); };
   function fit() {
+    document.getElementById('app').style.height = G.viewH() + 'px';
+    document.getElementById('app').style.bottom = 'auto';
     const r = els.stage.getBoundingClientRect();
-    G.scale = Math.max(40, Math.min((r.width - 20) / G.W, (r.height - 10) / G.H));
+    G.scale = Math.max(1, Math.min((r.width - 20) / G.W, (r.height - 10) / G.H));
     els.cv.style.width = G.W * G.scale + 'px'; els.cv.style.height = G.H * G.scale + 'px';
     els.cv.width = Math.round(G.W * G.scale * G.dpr); els.cv.height = Math.round(G.H * G.scale * G.dpr);
   }
