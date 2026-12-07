@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Цеглинки · Безліч</title>
+<link rel="stylesheet" href="g.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head><body>
+<script src="g.js"></script>
+<script>
+(() => {
+  const W = 1, H = 1.5;
+  const c = G.setup({ key: 'bricks', title: '🧱 Цеглинки', W, H });
+  const PY = H - 0.09, PH = 0.024, R = 0.015, TOP = 0.11;
+  const COLORS = ['#ff3d8b', '#ff5f6d', '#ff7d4d', '#ff9a3d', '#ffc23d', '#7ee081', '#3dd6c6', '#6b8cff', '#b06bff'];
+
+  // ---------- бонуси: що падає з розбитих цеглинок ----------
+  const BONUS = {
+    multi:  { icon: '⚪×3', color: '#6b8cff', w: 22, name: 'Мультим’яч' },
+    wide:   { icon: '↔️',   color: '#3dd6c6', w: 20, name: 'Широка платформа', time: 14 },
+    fire:   { icon: '🛡️',  color: '#ff9a3d', w: 12, name: 'Броньований м’яч', time: 9 },
+    speed:  { icon: '⚡',   color: '#ffc23d', w: 13, name: 'Прискорення: очки ×2', time: 10 },
+    slow:   { icon: '🐢',   color: '#7ee081', w: 11, name: 'Повільний м’яч', time: 10 },
+    magnet: { icon: '🧲',   color: '#b06bff', w: 10, name: 'Магніт', time: 15 },
+    life:   { icon: '❤️',   color: '#ff3d8b', w: 4,  name: '+1 життя' },
+    shrink: { icon: '🔻',   color: '#8a8a9a', w: 9,  name: 'Мала платформа', time: 10, bad: true },
+  };
+  const BONUS_LIST = Object.keys(BONUS), BONUS_SUM = BONUS_LIST.reduce((s, k) => s + BONUS[k].w, 0);
+  const AUTO = G.q.get('auto') === '1';   // автопілот для перевірки гри
+  const DROP = AUTO ? 0.6 : 0.17;  // шанс, що з цеглинки випаде бонус
+  function randomBonus() {
+    let r = Math.random() * BONUS_SUM;
+    for (const k of BONUS_LIST) { r -= BONUS[k].w; if (r <= 0) return k; }
+    return 'multi';
+  }
+
+  let px, target, balls, bricks, caps, parts, pops, fx, score, lives, level, combo, playing, shake, announce;
+
+  // ---------- рівні: з кожним рівнем більше рядів, стовпців і міцніших цеглинок ----------
+  function build() {
+    bricks = [];
+    const cols = level < 2 ? 8 : level < 5 ? 9 : level < 8 ? 10 : 11;
+    const rows = Math.min(4 + level, 13);
+    const gap = 0.006, bw = (W - 0.04) / cols;
+    const bh = Math.min(0.04, 0.66 / rows - gap);
+    const pattern = level % 6;
+    for (let r = 0; r < rows; r++) for (let col = 0; col < cols; col++) {
+      const mid = (cols - 1) / 2, dc = Math.abs(col - mid);
+      if (pattern === 1 && (r + col) % 2) continue;                          // шахівниця
+      if (pattern === 2 && dc > r * 0.8 + 0.6) continue;                      // піраміда
+      if (pattern === 3 && r % 3 === 2) continue;                             // смуги
+      if (pattern === 4 && dc + Math.abs(r - rows / 2) > Math.max(rows, cols) / 2 + 0.5) continue;  // ромб
+      if (pattern === 5 && Math.random() < 0.18) continue;                    // хаос
+      let hp = 1;
+      const roll = Math.random();
+      if (level >= 1 && roll < Math.min(0.45, 0.1 + level * 0.06)) hp = 2;
+      if (level >= 3 && roll < Math.min(0.25, (level - 2) * 0.05)) hp = 3;
+      const steel = level >= 4 && r === rows - 1 && col % 3 === 1 && Math.random() < 0.7;  // незламні (крім броньованого м'яча)
+      bricks.push({ x: 0.02 + col * bw + gap / 2, y: TOP + r * (bh + gap), w: bw - gap, h: bh,
+                    hp: steel ? 99 : hp, max: steel ? 99 : hp, steel, color: COLORS[(r + level) % COLORS.length] });
+    }
+  }
+
+  // ---------- стан ----------
+  const has = (k) => fx[k] > 0;
+  const comboK = () => Math.min(3, 1 + Math.floor(combo / 5) * 0.5);
+  const pw = () => has('wide') ? 0.32 : has('shrink') ? 0.13 : 0.21;
+  const speedK = () => (0.95 + Math.min(level, 10) * 0.05) * (has('speed') ? 1.4 : 1) * (has('slow') ? 0.68 : 1);
+
+  function newBall(stuckOffset) {
+    return { x: px, y: PY - PH / 2 - R, dx: 0, dy: -1, stuck: true, off: stuckOffset || 0 };
+  }
+  function launch() {
+    if (!playing) return;
+    let any = false;
+    for (const b of balls) if (b.stuck) {
+      const a = b.off ? Math.max(-1, Math.min(1, b.off / (pw() / 2))) * 1.0 : G.rnd(-0.45, 0.45);
+      b.dx = Math.sin(a); b.dy = -Math.cos(a); b.stuck = false; any = true;
+    }
+    if (any) G.haptic('light');
+  }
+  function resetRound() { fx = {}; caps = []; balls = [newBall()]; combo = 0; }
+  function start() {
+    px = target = 0.5; score = 0; lives = 3; level = AUTO ? +(G.q.get('level') || 0) : 0; parts = []; pops = []; shake = 0; playing = true;
+    resetRound(); build(); G.score(score); G.hide(); lifeText(); intro();
+  }
+  function lifeText() { G.showBest('❤️'.repeat(Math.min(lives, 6)) + (G.getBest() ? '  🏆 ' + G.getBest() : '')); }
+  function intro() { announce = { text: `Рівень ${level + 1}`, sub: 'Торкнись, щоб запустити м’яч', t: 2.2 }; }
+
+  G.pointer((type, x) => { target = x; if (type === 'up') launch(); });
+  G.onKey = (k) => { if (k === ' ' || k === 'ArrowUp') launch(); };
+
+  // ---------- ефекти ----------
+  function popText(x, y, text, color) { pops.push({ x, y, text, color: color || '#fff', t: 1 }); }
+  function burst(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = G.rnd(0.15, 0.55);
+      parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 0.2, t: G.rnd(0.4, 0.8), color });
+    }
+  }
+  function applyBonus(k, x) {
+    const B = BONUS[k];
+    popText(x, PY - 0.07, B.name, B.bad ? '#ff8a8a' : B.color);
+    if (B.bad) G.notify('warning'); else G.notify('success');
+    if (k === 'multi') {
+      const add = [];
+      for (const b of balls.slice(0, 4)) {
+        if (b.stuck) continue;
+        for (const s of [-0.45, 0.45]) {
+          const ca = Math.cos(s), sa = Math.sin(s);
+          add.push({ x: b.x, y: b.y, dx: b.dx * ca - b.dy * sa, dy: b.dx * sa + b.dy * ca, stuck: false });
+        }
+      }
+      if (!add.length) {  // усі м'ячі на платформі — запускаємо три нові
+        for (const s of [-0.5, 0, 0.5]) add.push({ x: px, y: PY - 0.05, dx: Math.sin(s), dy: -Math.cos(s), stuck: false });
+      }
+      balls.push(...add.slice(0, Math.max(0, 12 - balls.length)));
+    } else if (k === 'life') { lives++; lifeText(); }
+    else {
+      if (k === 'wide') fx.shrink = 0;
+      if (k === 'shrink') fx.wide = 0;
+      if (k === 'speed') fx.slow = 0;
+      if (k === 'slow') fx.speed = 0;
+      fx[k] = B.time;
+    }
+  }
+
+  function hitBrick(b, ball) {
+    const fire = has('fire');
+    if (b.steel && !fire) { G.haptic('light'); burst(ball.x, ball.y, '#cfd3e6', 3); return; }
+    b.hp = fire ? 0 : b.hp - 1;
+    combo++;
+    const mult = comboK() * (has('speed') ? 2 : 1);
+    if (b.hp > 0) { score += Math.round(5 * mult); G.haptic('light'); burst(ball.x, ball.y, b.color, 4); }
+    else {
+      const pts = Math.round((10 + (b.max > 1 ? 10 * (b.max - 1) : 0) + (b.steel ? 40 : 0)) * mult);
+      score += pts; G.haptic('medium');
+      burst(b.x + b.w / 2, b.y + b.h / 2, b.color, 12);
+      if (mult > 1) popText(b.x + b.w / 2, b.y, `+${pts} ×${mult}`, '#ffc23d');
+      if (Math.random() < DROP) caps.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, type: randomBonus() });
+      shake = Math.min(0.012, shake + 0.003);
+    }
+    G.score(score);
+  }
+
+  // ---------- оновлення ----------
+  function update(dt) {
+    if (G.keys.ArrowLeft) target = px - 0.06;
+    if (G.keys.ArrowRight) target = px + 0.06;
+    if (AUTO) { const low = balls.filter((b) => !b.stuck).sort((a, b) => b.y - a.y)[0]; if (low) target = low.x + 0.02; else launch(); }
+    const half = pw() / 2;
+    target = Math.max(half, Math.min(W - half, target));
+    px += (target - px) * Math.min(1, dt * 25);
+    px = Math.max(half, Math.min(W - half, px));
+    for (const k in fx) if (fx[k] > 0) fx[k] = Math.max(0, fx[k] - dt);
+    if (announce) { announce.t -= dt; if (announce.t <= 0) announce = null; }
+
+    const sp = speedK(), fire = has('fire');
+    for (const ball of balls) {
+      if (ball.stuck) { ball.x = Math.max(R, Math.min(W - R, px + (ball.off || 0))); ball.y = PY - PH / 2 - R; continue; }
+      const n = 5;  // кілька малих кроків, щоб м'яч не «проскакував» цеглинки
+      for (let i = 0; i < n && !ball.dead; i++) {
+        ball.x += ball.dx * sp * dt / n; ball.y += ball.dy * sp * dt / n;
+        if (ball.x < R) { ball.x = R; ball.dx = Math.abs(ball.dx); }
+        if (ball.x > W - R) { ball.x = W - R; ball.dx = -Math.abs(ball.dx); }
+        if (ball.y < R) { ball.y = R; ball.dy = Math.abs(ball.dy); }
+        // платформа
+        if (ball.dy > 0 && ball.y + R >= PY - PH / 2 && ball.y < PY + PH && Math.abs(ball.x - px) < half + R) {
+          const off = Math.max(-1, Math.min(1, (ball.x - px) / half));
+          ball.dx = Math.sin(off * 1.05); ball.dy = -Math.cos(off * 1.05); ball.y = PY - PH / 2 - R;
+          combo = 0; G.haptic('light');
+          if (has('magnet')) { ball.stuck = true; ball.off = ball.x - px; }
+          break;
+        }
+        // цеглинки
+        for (const b of bricks) {
+          if (b.hp <= 0) continue;
+          const nx = Math.max(b.x, Math.min(ball.x, b.x + b.w)), ny = Math.max(b.y, Math.min(ball.y, b.y + b.h));
+          if ((ball.x - nx) ** 2 + (ball.y - ny) ** 2 > R * R) continue;
+          if (!fire || (b.steel && !fire)) {
+            const side = (nx === b.x || nx === b.x + b.w) && !(ny === b.y || ny === b.y + b.h);
+            if (side) { ball.dx = nx === b.x ? -Math.abs(ball.dx) : Math.abs(ball.dx); }
+            else { ball.dy = ny === b.y ? -Math.abs(ball.dy) : Math.abs(ball.dy); }
+          }
+          hitBrick(b, ball);
+          if (!fire) break;
+        }
+        // не даємо м'ячу літати майже горизонтально
+        if (Math.abs(ball.dy) < 0.25) { ball.dy = Math.sign(ball.dy || -1) * 0.25; const l = Math.hypot(ball.dx, ball.dy); ball.dx /= l; ball.dy /= l; }
+        if (ball.y > H + R) ball.dead = true;
+      }
+    }
+    balls = balls.filter((b) => !b.dead);
+    if (!balls.length) {
+      lives--; G.haptic('heavy'); shake = 0.02; lifeText();
+      if (lives <= 0) return over();
+      resetRound(); announce = { text: lives === 1 ? 'Останнє життя!' : `Залишилось життів: ${lives}`, sub: 'Торкнись, щоб запустити', t: 1.6 };
+    }
+
+    // бонуси падають
+    for (const k of caps) {
+      k.y += 0.33 * dt;
+      if (k.y > PY - PH && k.y < PY + PH && Math.abs(k.x - px) < half + 0.045) { k.got = true; applyBonus(k.type, k.x); }
+    }
+    caps = caps.filter((k) => !k.got && k.y < H + 0.05);
+
+    for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 1.2 * dt; p.t -= dt; }
+    parts = parts.filter((p) => p.t > 0);
+    for (const p of pops) { p.y -= 0.08 * dt; p.t -= dt * 0.8; }
+    pops = pops.filter((p) => p.t > 0);
+    shake = Math.max(0, shake - dt * 0.05);
+
+    if (bricks.every((b) => b.hp <= 0 || b.steel)) nextLevel();
+  }
+
+  function nextLevel() {
+    level++; const bonus = 100 * level; score += bonus; G.score(score); G.notify('success');
+    playing = false;
+    const news = [];
+    const cols = level < 2 ? 8 : level < 5 ? 9 : level < 8 ? 10 : 11;
+    news.push(`${Math.min(4 + level, 13)} рядів по ${cols} цеглинок`);
+    if (level === 1) news.push('з’являються міцні цеглинки (б’ються двічі)');
+    if (level === 3) news.push('тепер є й потрійні цеглинки');
+    if (level === 4) news.push('⚙️ сталеві блоки — їх розбиває лише 🛡️ броньований м’яч');
+    news.push('м’яч трохи швидший');
+    G.show({ icon: '✨', title: `Рівень ${level + 1}`, text: `+${bonus} очок за рівень!<br><br>Далі: ${news.join(', ')}.`,
+             buttons: [{ label: '▶️ Далі', fn: () => { build(); resetRound(); playing = true; G.hide(); intro(); } }] });
+  }
+
+  function over() {
+    playing = false; G.notify('error');
+    const rec = G.saveBest(score);
+    G.show({ icon: rec ? '🏆' : '🧱', title: rec ? 'Новий рекорд!' : 'Гру закінчено',
+             text: `Рахунок: ${score} · рівень ${level + 1}`, buttons: [{ label: '🔁 Ще раз', fn: start }] });
+  }
+
+  // ---------- малювання ----------
+  // текст з емодзі малюємо в справжніх пікселях: у дрібному масштабі гри емодзі не відображаються
+  function etext(str, x, y, size, color, align) {
+    const k = G.scale * G.dpr, m = c.getTransform();
+    c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = color || '#fff'; c.textAlign = align || 'center'; c.textBaseline = 'middle';
+    c.font = `800 ${Math.round(size * k)}px -apple-system, "Avenir Next", "Segoe UI", Roboto, sans-serif`;
+    c.fillText(str, m.a * x + m.e, m.d * y + m.f);
+    c.restore();
+  }
+  function draw(now) {
+    G.begin();
+    const sx = shake ? G.rnd(-shake, shake) : 0, sy = shake ? G.rnd(-shake, shake) : 0;
+    c.save(); c.translate(sx, sy);
+    // цеглинки
+    for (const b of bricks) {
+      if (b.hp <= 0) continue;
+      if (b.steel) {
+        c.fillStyle = G.grad(b.x, b.y, b.x, b.y + b.h, '#d9dce8', '#7d8196');
+        G.rrect(b.x, b.y, b.w, b.h, 0.006); c.fill();
+        c.strokeStyle = 'rgba(255,255,255,.7)'; c.lineWidth = 0.003; c.stroke();
+        continue;
+      }
+      c.globalAlpha = 0.55 + 0.45 * (b.hp / b.max);
+      c.fillStyle = b.color; G.rrect(b.x, b.y, b.w, b.h, 0.007); c.fill();
+      c.globalAlpha = 1;
+      c.fillStyle = 'rgba(255,255,255,.22)'; c.fillRect(b.x + 0.004, b.y + 0.003, b.w - 0.008, b.h * 0.28);
+      if (b.hp > 1) {  // крапки = скільки ще ударів
+        c.fillStyle = 'rgba(255,255,255,.9)';
+        for (let i = 0; i < b.hp; i++) { c.beginPath(); c.arc(b.x + b.w / 2 + (i - (b.hp - 1) / 2) * 0.016, b.y + b.h / 2, 0.0045, 0, 7); c.fill(); }
+      }
+    }
+    // бонуси, що падають
+    for (const k of caps) {
+      const B = BONUS[k.type], wob = Math.sin(now / 150 + k.x * 9) * 0.004;
+      c.shadowColor = B.color; c.shadowBlur = G.px(10);
+      c.fillStyle = B.color; G.rrect(k.x - 0.045, k.y - 0.02 + wob, 0.09, 0.04, 0.02); c.fill();
+      c.shadowBlur = 0;
+      etext(B.icon, k.x, k.y + wob + 0.002, 0.028);
+    }
+    // частинки
+    for (const p of parts) { c.globalAlpha = Math.min(1, p.t * 2); c.fillStyle = p.color; c.fillRect(p.x - 0.004, p.y - 0.004, 0.008, 0.008); }
+    c.globalAlpha = 1;
+    // платформа
+    const half = pw() / 2;
+    const pc = has('magnet') ? ['#b06bff', '#6b8cff'] : has('shrink') ? ['#8a8a9a', '#5c5c6e'] : ['#ff9a3d', '#ff3d8b'];
+    c.shadowColor = pc[1]; c.shadowBlur = G.px(14);
+    c.fillStyle = G.grad(px - half, 0, px + half, 0, pc[0], pc[1]); G.rrect(px - half, PY - PH / 2, half * 2, PH, PH / 2); c.fill();
+    // м'ячі
+    const fire = has('fire');
+    for (const b of balls) {
+      c.shadowColor = fire ? '#ff9a3d' : '#fff'; c.shadowBlur = G.px(fire ? 18 : 10);
+      c.fillStyle = fire ? '#ffd27a' : '#fff';
+      c.beginPath(); c.arc(b.x, b.y, fire ? R * 1.25 : R, 0, Math.PI * 2); c.fill();
+      if (fire) { c.strokeStyle = '#ff6a00'; c.lineWidth = 0.004; c.stroke(); }
+    }
+    c.shadowBlur = 0;
+    // підписи очок
+    for (const p of pops) { c.globalAlpha = Math.min(1, p.t * 1.5); G.text(p.text, p.x, p.y, 0.032, p.color, 'center', 800); }
+    c.globalAlpha = 1;
+    c.restore();
+
+    // активні бонуси з таймерами
+    let x = 0.03;
+    for (const k of BONUS_LIST) if (fx[k] > 0) {
+      const B = BONUS[k], w = 0.15;
+      c.fillStyle = 'rgba(255,255,255,.1)'; G.rrect(x, 0.025, w, 0.05, 0.025); c.fill();
+      c.fillStyle = B.color; G.rrect(x, 0.025, w * (fx[k] / B.time), 0.05, 0.025); c.globalAlpha = 0.45; c.fill(); c.globalAlpha = 1;
+      etext(`${B.icon} ${Math.ceil(fx[k])}`, x + w / 2, 0.051, 0.028);
+      x += w + 0.015;
+    }
+    if (combo >= 5) etext(`🔥 Комбо ×${comboK()}`, W - 0.03, 0.05, 0.032, '#ffc23d', 'right');
+    if (announce && playing && !G.shown()) {
+      c.globalAlpha = Math.min(1, announce.t * 2);
+      G.text(announce.text, W / 2, H * 0.74, 0.07, '#fff', 'center', 800);
+      G.text(announce.sub, W / 2, H * 0.79, 0.034, 'rgba(255,255,255,.7)', 'center', 700);
+      c.globalAlpha = 1;
+    } else if (playing && balls.some((b) => b.stuck) && !G.shown()) {
+      G.text('Торкнись, щоб запустити', W / 2, H * 0.79, 0.034, 'rgba(255,255,255,.6)', 'center', 700);
+    }
+  }
+
+  start(); playing = false;
+  G.show({ icon: '🧱', title: 'Цеглинки', text:
+    'Води пальцем — рухається платформа. Розбий усі цеглинки й не впусти м’яч.<br><br>' +
+    'З цеглинок падають бонуси — лови їх платформою:<br>' +
+    '⚪×3 більше м’ячів · ↔️ широка платформа · 🛡️ броньований м’яч · ⚡ прискорення й очки ×2 · ' +
+    '🐢 повільний м’яч · 🧲 магніт · ❤️ життя. Обережно з 🔻 — платформа зменшиться!',
+    buttons: [{ label: '▶️ Грати', fn: () => { start(); } }] });
+  G.loop((dt, now) => { if (playing && !G.shown()) update(dt); draw(now); });
+})();
+</script>
+</body></html>
