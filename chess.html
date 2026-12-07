@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Шахи · Безліч</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="g.css">
+<style>
+  #app { justify-content:flex-start; }
+  .wrap { width:100%; max-width:520px; height:100%; display:flex; flex-direction:column; align-items:center;
+    padding:calc(8px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom)); gap:8px; }
+  .player { width:100%; display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:14px;
+    background:rgba(255,255,255,.06); transition:box-shadow .2s, background .2s; }
+  .player.turn { background:rgba(255,255,255,.11); box-shadow:0 0 0 2px var(--a2) inset; }
+  .player .dot { width:16px; height:16px; border-radius:50%; flex:none; box-shadow:0 0 0 1px rgba(255,255,255,.35); }
+  .player .dot.w { background:#fff; } .player .dot.b { background:#16102b; }
+  .player .nm { font-weight:800; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .player .rt { color:var(--muted); font-weight:700; font-size:14px; }
+  .player .cap { font-size:16px; letter-spacing:-2px; color:var(--muted); }
+  #board { display:grid; grid-template-columns:repeat(8, 1fr); border-radius:12px; overflow:hidden;
+    box-shadow:0 10px 30px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.1); touch-action:manipulation; flex:none; }
+  .sq { position:relative; display:flex; align-items:center; justify-content:center; aspect-ratio:1; }
+  .sq.l { background:#f1dcc4; } .sq.d { background:#c0866b; }
+  .sq.last::before { content:""; position:absolute; inset:0; background:rgba(255,170,60,.45); }
+  .sq.sel::before { content:""; position:absolute; inset:0; background:rgba(255,61,139,.55); }
+  .sq.chk::before { content:""; position:absolute; inset:0; background:radial-gradient(circle, rgba(255,30,30,.95) 0%, rgba(255,30,30,.4) 55%, transparent 75%); }
+  .sq.tg::after { content:""; position:absolute; width:30%; height:30%; border-radius:50%; background:rgba(40,20,60,.35); }
+  .sq.tg.cap::after { width:86%; height:86%; background:transparent; box-shadow:0 0 0 4px rgba(40,20,60,.35) inset; }
+  .pc { position:relative; z-index:1; line-height:1; font-family:"Apple Symbols","Segoe UI Symbol","Noto Sans Symbols2","DejaVu Sans",serif;
+    pointer-events:none; transition:transform .12s; }
+  .pc.w { color:#fff; text-shadow:0 0 1px #000, 0 0 1px #000, 0 0 2px #000, 0 2px 3px rgba(0,0,0,.4); }
+  .pc.b { color:#1a1030; text-shadow:0 0 1px rgba(255,255,255,.55), 0 2px 3px rgba(0,0,0,.35); }
+  .sq.sel .pc { transform:scale(1.12); }
+  .co { position:absolute; font-size:10px; font-weight:800; opacity:.7; z-index:1; pointer-events:none; }
+  .co.f { right:3px; bottom:1px; } .co.r { left:3px; top:1px; }
+  .sq.l .co { color:#a0664d; } .sq.d .co { color:#f6e6d4; }
+  #status { min-height:24px; font-weight:800; text-align:center; }
+  #status small { display:block; font-weight:600; color:var(--muted); font-size:13px; }
+  .bar { display:flex; gap:8px; width:100%; }
+  .bar button { flex:1; padding:12px 6px; font-size:15px; }
+  .bar button:disabled { opacity:.4; }
+  #offer { width:100%; display:none; align-items:center; gap:8px; padding:8px 10px; border-radius:14px; background:rgba(255,154,61,.18); }
+  #offer span { flex:1; font-weight:700; }
+  #offer button { padding:9px 14px; font-size:14px; }
+  #promo { position:fixed; inset:0; display:none; align-items:center; justify-content:center; z-index:6; background:rgba(13,10,36,.6); }
+  #promo .box { display:flex; gap:10px; padding:14px; border-radius:18px; background:#2a1d4a; box-shadow:0 10px 40px rgba(0,0,0,.5); }
+  #promo .box div { width:64px; height:64px; border-radius:12px; background:#f1dcc4; display:flex; align-items:center; justify-content:center; font-size:48px; cursor:pointer; }
+  #toast { position:fixed; left:50%; bottom:calc(90px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:7;
+    background:rgba(0,0,0,.8); padding:10px 16px; border-radius:12px; font-weight:700; max-width:88vw; text-align:center;
+    opacity:0; transition:opacity .2s; pointer-events:none; }
+  #toast.on { opacity:1; }
+</style>
+</head>
+<body>
+<div id="app"><div class="wrap">
+  <div class="player" id="pTop"><span class="dot"></span><span class="nm"></span><span class="cap"></span><span class="rt"></span></div>
+  <div id="board"></div>
+  <div class="player" id="pBot"><span class="dot"></span><span class="nm"></span><span class="cap"></span><span class="rt"></span></div>
+  <div id="offer"><span>🤝 Суперник пропонує нічию</span><button id="dYes">Так</button><button class="ghost" id="dNo">Ні</button></div>
+  <div id="status"><div class="spin" style="margin:auto"></div></div>
+  <div class="bar">
+    <button class="ghost" id="bDraw">🤝 Нічия</button>
+    <button class="ghost" id="bResign">🏳 Здатися</button>
+    <button class="ghost" id="bAway" style="display:none">⏰ Суперник зник</button>
+  </div>
+</div></div>
+<div id="promo"><div class="box"></div></div>
+<div id="ov" class="off"></div>
+<div id="toast"></div>
+<script>
+(() => {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) {
+    tg.ready(); tg.expand();
+    try { tg.disableVerticalSwipes(); } catch (e) {}
+    try { tg.setHeaderColor('#0d0a24'); tg.setBackgroundColor('#0d0a24'); } catch (e) {}
+    if (tg.BackButton) { tg.BackButton.show(); tg.BackButton.onClick(() => tg.close()); }
+  }
+  const q = new URLSearchParams(location.search);
+  const API = q.get('api'), GID = q.get('g'), INIT = (tg && tg.initData) || q.get('init') || '';
+  const $ = (id) => document.getElementById(id);
+  const GL = { k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟︎' };
+  const VAL = { p:1, n:3, b:3, r:5, q:9, k:0 };
+  const FILES = 'abcdefgh';
+  let S = null, sel = null, busy = false, toastT = 0, shownResult = false;
+
+  const haptic = (k) => { try { tg.HapticFeedback.impactOccurred(k || 'light'); } catch (e) {} };
+  const notify = (k) => { try { tg.HapticFeedback.notificationOccurred(k); } catch (e) {} };
+  const toast = (t) => { const el = $('toast'); el.textContent = t; el.classList.add('on');
+    clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600); };
+  const name = (sq) => FILES[sq % 8] + (Math.floor(sq / 8) + 1);
+  const sqOf = (n) => FILES.indexOf(n[0]) + 8 * (+n[1] - 1);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+
+  async function call(path, body) {
+    const r = await fetch(API + '/chess/' + path, { method:'POST', headers:{ 'Content-Type':'text/plain' },
+      body: JSON.stringify(Object.assign({ init: INIT, g: GID }, body)) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'Помилка ' + r.status);
+    return data;
+  }
+
+  // ---------- розмір дошки ----------
+  function fit() {
+    const h = Math.min(innerHeight, (tg && tg.viewportStableHeight) || innerHeight);
+    document.getElementById('app').style.height = h + 'px';
+    const side = Math.floor(Math.min(innerWidth - 20, 520 - 20, h - 260) / 8) * 8;
+    const b = $('board'); b.style.width = b.style.height = Math.max(200, side) + 'px';
+    document.querySelectorAll('.pc').forEach((p) => p.style.fontSize = Math.max(200, side) / 8 * 0.82 + 'px');
+  }
+  addEventListener('resize', fit);
+  if (tg && tg.onEvent) tg.onEvent('viewportChanged', fit);
+
+  // ---------- малювання ----------
+  function targets() {
+    if (sel === null || !S) return new Map();
+    const m = new Map();
+    for (const u of S.legal) if (sqOf(u.slice(0, 2)) === sel) {
+      const to = sqOf(u.slice(2, 4)); if (!m.has(to)) m.set(to, []); m.get(to).push(u);
+    }
+    return m;
+  }
+
+  function captured() {  // які фігури вже побито (порівнюємо з початковим набором)
+    const start = { p:8, n:2, b:2, r:2, q:1 }, left = { w:{}, b:{} };
+    for (const s of S.board) if (s) { const c = s === s.toUpperCase() ? 'w' : 'b', t = s.toLowerCase(); left[c][t] = (left[c][t] || 0) + 1; }
+    const lost = (c) => { let out = '', pts = 0;
+      for (const t of 'qrbnp') { const n = Math.max(0, start[t] - (left[c][t] || 0)); out += GL[t].repeat(n); pts += n * VAL[t]; }
+      return { out, pts }; };
+    return { w: lost('w'), b: lost('b') };  // lost.w — білі фігури, які забрали чорні
+  }
+
+  function player(el, side) {
+    const p = S[side === 'w' ? 'white' : 'black'], cap = captured();
+    const took = side === 'w' ? cap.b : cap.w, gave = side === 'w' ? cap.w : cap.b, diff = took.pts - gave.pts;
+    el.querySelector('.dot').className = 'dot ' + side;
+    el.querySelector('.nm').textContent = p.name + (side === S.me ? ' (ти)' : '');
+    el.querySelector('.rt').textContent = p.rating;
+    el.querySelector('.cap').textContent = took.out + (diff > 0 ? ' +' + diff : '');
+    el.classList.toggle('turn', !S.result && S.turn === side);
+  }
+
+  function draw() {
+    if (!S) return;
+    const flip = S.me === 'b', tgs = targets(), b = $('board');
+    let html = '';
+    for (let row = 0; row < 8; row++) for (let col = 0; col < 8; col++) {
+      const r = flip ? row : 7 - row, f = flip ? 7 - col : col, sq = r * 8 + f, p = S.board[sq];
+      const cls = ['sq', (r + f) % 2 ? 'l' : 'd'];
+      if (S.last && S.last.includes(sq)) cls.push('last');
+      if (sq === sel) cls.push('sel');
+      if (S.check === sq) cls.push('chk');
+      if (tgs.has(sq)) cls.push('tg', p ? 'cap' : '');
+      let inner = p ? `<span class="pc ${p === p.toUpperCase() ? 'w' : 'b'}">${GL[p.toLowerCase()]}</span>` : '';
+      if (row === 7) inner += `<span class="co f">${FILES[f]}</span>`;
+      if (col === 0) inner += `<span class="co r">${r + 1}</span>`;
+      html += `<div class="${cls.join(' ')}" data-sq="${sq}">${inner}</div>`;
+    }
+    b.innerHTML = html;
+    fit();
+    const opp = S.me === 'w' ? 'b' : 'w';
+    player($('pTop'), opp); player($('pBot'), S.me);
+
+    const mine = !S.result && S.turn === S.me;
+    let st;
+    if (S.result) st = esc(S.result).replace(/\n/g, '<br>');
+    else if (mine) st = '👉 Твій хід' + (S.check !== null ? ' — <span style="color:#ff6b6b">шах!</span>' : '') +
+      (S.san ? `<small>Суперник: ${esc(S.san)}</small>` : (S.moves ? '' : '<small>Натисни фігуру, потім клітинку</small>'));
+    else st = '⏳ Хід суперника…' + (S.san ? `<small>Твій хід: ${esc(S.san)}</small>` : '');
+    if (!S.result && S.draw === 'me') st += '<small>🤝 Ти запропонував(-ла) нічию</small>';
+    $('status').innerHTML = st;
+    $('offer').style.display = S.draw === 'rival' ? 'flex' : 'none';
+    $('bDraw').disabled = $('bResign').disabled = !!S.result;
+    $('bAway').style.display = !S.result && !mine ? '' : 'none';
+    $('bAway').textContent = S.away > 0 ? `⏰ ${Math.floor(S.away / 60)}:${String(S.away % 60).padStart(2, '0')}` : '⏰ Суперник зник';
+    if (S.result && !shownResult) { shownResult = true; finish(); }
+  }
+
+  function finish() {
+    const won = /Перемога: (.+?) 🏆/.exec(S.result), me = S[S.me === 'w' ? 'white' : 'black'].name;
+    const iWon = won && won[1] === me, draw = !won;
+    notify(iWon ? 'success' : draw ? 'warning' : 'error');
+    const ov = $('ov');
+    ov.innerHTML = `<div class="big">${iWon ? '🏆' : draw ? '🤝' : '♟'}</div>
+      <h1>${iWon ? 'Перемога!' : draw ? 'Нічия' : 'Поразка'}</h1>
+      <p>${esc(S.result).replace(/\n/g, '<br>')}</p>
+      <div class="btns"><button id="oBoard" class="ghost">Подивитися дошку</button><button id="oExit">До бота</button></div>`;
+    ov.classList.remove('off');
+    $('oBoard').onclick = () => ov.classList.add('off');
+    $('oExit').onclick = () => tg ? tg.close() : history.back();
+  }
+
+  function apply(s, quiet) {
+    const was = S;
+    S = s;
+    if (was && s.v !== was.v) {
+      sel = null;
+      if (!quiet && s.turn === s.me && !s.result) haptic('medium');
+      if (s.draw === 'rival' && was.draw !== 'rival') toast('🤝 Суперник пропонує нічию');
+    }
+    draw();
+  }
+
+  // ---------- ходи ----------
+  $('board').addEventListener('click', async (e) => {
+    const el = e.target.closest('.sq'); if (!el || !S || busy) return;
+    if (S.result) return;
+    const sq = +el.dataset.sq;
+    if (S.turn !== S.me) { toast('Зараз хід суперника ⏳'); return; }
+    const p = S.board[sq], mineP = p && ((p === p.toUpperCase()) === (S.me === 'w'));
+    const tgs = targets();
+    if (tgs.has(sq)) {
+      const opts = tgs.get(sq);
+      if (opts.length > 1) { promo(opts); return; }
+      return move(opts[0]);
+    }
+    if (mineP) {
+      if (sel === sq) sel = null;
+      else if (S.legal.some((u) => sqOf(u.slice(0, 2)) === sq)) { sel = sq; haptic('light'); }
+      else { sel = null; toast('Цією фігурою зараз нікуди піти 🤷'); }
+    } else sel = null;
+    draw();
+  });
+
+  function promo(opts) {
+    const box = document.querySelector('#promo .box'), w = S.me === 'w';
+    box.innerHTML = 'qrbn'.split('').map((t) =>
+      `<div data-u="${opts.find((u) => u[4] === t)}"><span class="pc ${w ? 'w' : 'b'}">${GL[t]}</span></div>`).join('');
+    $('promo').style.display = 'flex';
+    box.onclick = (e) => { const d = e.target.closest('[data-u]'); if (!d) return;
+      $('promo').style.display = 'none'; move(d.dataset.u); };
+    $('promo').onclick = (e) => { if (e.target.id === 'promo') $('promo').style.display = 'none'; };
+  }
+
+  async function move(uci) {
+    busy = true; haptic('light');
+    // одразу показуємо хід, не чекаючи сервера
+    const from = sqOf(uci.slice(0, 2)), to = sqOf(uci.slice(2, 4));
+    const optimistic = JSON.parse(JSON.stringify(S));
+    optimistic.board[to] = uci[4] ? (S.me === 'w' ? uci[4].toUpperCase() : uci[4]) : optimistic.board[from];
+    optimistic.board[from] = ''; optimistic.turn = S.me === 'w' ? 'b' : 'w'; optimistic.last = [from, to];
+    optimistic.legal = []; optimistic.check = null; optimistic.san = '…';
+    sel = null; S = optimistic; draw();
+    try {
+      const r = await call('move', { uci });
+      if (r.error) toast(r.error);
+      apply(r.state, true);
+    } catch (e) { toast('Немає зв\'язку з ботом 🙈'); }
+    busy = false;
+  }
+
+  async function act(a, okText) {
+    try {
+      const r = await call('act', { a });
+      if (r.error) toast(r.error); else if (okText) toast(okText);
+      apply(r.state, true);
+    } catch (e) { toast('Немає зв\'язку з ботом 🙈'); }
+  }
+  const confirmDo = (text, fn) => tg && tg.showConfirm ? tg.showConfirm(text, (ok) => ok && fn()) : (confirm(text) && fn());
+  $('bDraw').onclick = () => S && (S.draw === 'rival' ? act('draw_yes') : act('draw', '🤝 Пропозицію надіслано'));
+  $('bResign').onclick = () => confirmDo('Точно здатися? Суперник отримає перемогу.', () => act('resign'));
+  $('bAway').onclick = () => act('away');
+  $('dYes').onclick = () => act('draw_yes');
+  $('dNo').onclick = () => act('draw_no', 'Граємо далі ♟');
+
+  // ---------- очікування ходу суперника (сервер відповідає, щойно щось зміниться) ----------
+  async function loop() {
+    let fails = 0;
+    for (;;) {
+      try {
+        const s = await call('state', { v: S ? S.v : -1 });
+        fails = 0;
+        if (!busy) apply(s);
+        if (s.result) return;
+      } catch (e) {
+        fails++;
+        if (fails >= 3 && !S) { error(e.message); return; }
+        if (fails >= 3) toast('Немає зв\'язку з ботом — пробую ще…');
+        await new Promise((r) => setTimeout(r, Math.min(8000, 1000 * fails)));
+      }
+    }
+  }
+  // таймер «суперник зник» тикає щосекунди
+  setInterval(() => { if (S && S.away > 0) { S.away--; if (!busy) draw(); } }, 1000);
+
+  function error(text) {
+    $('status').innerHTML = `🙈 ${esc(text || 'Не вдалося зʼєднатися з ботом.')}<small>Відкрий дошку ще раз із повідомлення бота.</small>`;
+  }
+  fit();
+  if (!API || !GID) error('Цю сторінку треба відкривати кнопкою «♟ Відкрити дошку» в боті.');
+  else loop();
+})();
+</script>
+</body>
+</html>
