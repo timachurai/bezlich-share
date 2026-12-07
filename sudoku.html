@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Судоку · Безліч</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="g.css">
+<style>
+  .wrap { width:100%; max-width:520px; height:100%; margin:0 auto; display:flex; flex-direction:column; align-items:center;
+    padding:calc(8px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom)); gap:10px; }
+  .top { width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; font-weight:800; }
+  .top .lvl { color:var(--muted); font-size:15px; }
+  .top .time { font-size:22px; font-variant-numeric:tabular-nums; }
+  .top .time b { background:linear-gradient(90deg,var(--a1),var(--a2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .top .err { color:var(--muted); font-size:14px; }
+  #grid { display:grid; grid-template-columns:repeat(9, 1fr); border-radius:12px; overflow:hidden; flex:none;
+    background:#1c1438; box-shadow:0 10px 30px rgba(0,0,0,.4), 0 0 0 2px rgba(255,255,255,.35); }
+  .c { position:relative; display:flex; align-items:center; justify-content:center; aspect-ratio:1;
+    background:#2a1f4d; font-weight:700; color:#ffd9b0; cursor:pointer;
+    box-shadow:inset -1px -1px 0 rgba(255,255,255,.12); transition:background .1s; }
+  .c.given { color:#fff; font-weight:800; }
+  .c.bx { box-shadow:inset -2px 0 0 rgba(255,255,255,.4), inset 0 -1px 0 rgba(255,255,255,.12); }
+  .c.by { box-shadow:inset -1px 0 0 rgba(255,255,255,.12), inset 0 -2px 0 rgba(255,255,255,.4); }
+  .c.bx.by { box-shadow:inset -2px 0 0 rgba(255,255,255,.4), inset 0 -2px 0 rgba(255,255,255,.4); }
+  .c.peer { background:#3a2c66; }
+  .c.same { background:#5b3a7e; }
+  .c.sel { background:linear-gradient(135deg, rgba(255,154,61,.75), rgba(255,61,139,.75)); color:#fff; }
+  .c.bad { color:#ff5c7a !important; }
+  .c.flash { animation:flash .5s; }
+  @keyframes flash { 50% { background:rgba(255,154,61,.6); } }
+  .notes { position:absolute; inset:2px; display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(3,1fr);
+    font-size:9px; font-weight:700; color:rgba(255,255,255,.6); pointer-events:none; }
+  .notes span { display:flex; align-items:center; justify-content:center; }
+  .tools { width:100%; display:flex; gap:8px; }
+  .tools button { flex:1; padding:10px 4px; font-size:14px; display:flex; flex-direction:column; align-items:center; gap:3px; }
+  .tools button.on { background:linear-gradient(90deg,var(--a1),var(--a2)); }
+  .tools button small { font-size:11px; font-weight:700; opacity:.75; }
+  .pad { width:100%; display:grid; grid-template-columns:repeat(9,1fr); gap:5px; }
+  .pad button { padding:10px 0 6px; font-size:24px; font-weight:800; background:rgba(255,255,255,.1);
+    display:flex; flex-direction:column; align-items:center; gap:1px; border-radius:12px; }
+  .pad button small { font-size:10px; font-weight:700; color:var(--muted); }
+  .pad button.done { opacity:.25; }
+  .lv { display:flex; flex-direction:column; gap:10px; width:min(290px, 82vw); }
+  .lv button { display:flex; justify-content:space-between; align-items:center; }
+  .lv button small { font-size:13px; opacity:.8; font-weight:700; }
+</style>
+</head>
+<body>
+<div id="app"><div class="wrap">
+  <div class="top"><span class="lvl" id="lvl">Судоку</span><span class="time" id="time"><b>0:00</b></span><span class="err" id="err"></span></div>
+  <div id="grid"></div>
+  <div class="tools">
+    <button class="ghost" id="tUndo">↩️<small>Назад</small></button>
+    <button class="ghost" id="tErase">🧽<small>Стерти</small></button>
+    <button class="ghost" id="tNotes">✏️<small>Нотатки</small></button>
+    <button class="ghost" id="tHint">💡<small>Підказка</small></button>
+    <button class="ghost" id="tNew">🔄<small>Нова</small></button>
+  </div>
+  <div class="pad" id="pad"></div>
+</div></div>
+<div id="ov" class="off"></div>
+<script>
+(() => {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) {
+    tg.ready(); tg.expand();
+    try { tg.disableVerticalSwipes(); } catch (e) {}
+    try { tg.setHeaderColor('#0d0a24'); tg.setBackgroundColor('#0d0a24'); } catch (e) {}
+    if (tg.BackButton) { tg.BackButton.show(); tg.BackButton.onClick(() => { save(); tg.close(); }); }
+  }
+  const $ = (id) => document.getElementById(id);
+  const haptic = (k) => { try { tg.HapticFeedback.impactOccurred(k || 'light'); } catch (e) {} };
+  const notify = (k) => { try { tg.HapticFeedback.notificationOccurred(k); } catch (e) {} };
+  const store = { get: (k) => { try { return JSON.parse(localStorage.getItem('bzl-sudoku-' + k)); } catch (e) { return null; } },
+                  set: (k, v) => { try { localStorage.setItem('bzl-sudoku-' + k, JSON.stringify(v)); } catch (e) {} } };
+
+  const LEVELS = [
+    { id:'easy', name:'🙂 Легкий', clues:40 },
+    { id:'mid', name:'🤔 Середній', clues:33 },
+    { id:'hard', name:'😤 Складний', clues:28 },
+    { id:'expert', name:'🔥 Експерт', clues:24 },
+  ];
+
+  // ---------- генератор: повна сітка → прибираємо цифри, поки розв'язок єдиний ----------
+  const ROW = (i) => Math.floor(i / 9), COL = (i) => i % 9, BOX = (i) => Math.floor(ROW(i) / 3) * 3 + Math.floor(COL(i) / 3);
+  const PEERS = Array.from({ length:81 }, (_, i) => {
+    const s = new Set();
+    for (let j = 0; j < 81; j++) if (j !== i && (ROW(j) === ROW(i) || COL(j) === COL(i) || BOX(j) === BOX(i))) s.add(j);
+    return [...s];
+  });
+  const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const ok = (g, i, v) => PEERS[i].every((j) => g[j] !== v);
+
+  function solve(g, limit) {  // повертає кількість розв'язків (до limit); g змінюється на перший розв'язок
+    let best = -1, bestOpts = null;
+    for (let i = 0; i < 81; i++) if (!g[i]) {
+      const opts = []; for (let v = 1; v <= 9; v++) if (ok(g, i, v)) opts.push(v);
+      if (!opts.length) return 0;
+      if (!bestOpts || opts.length < bestOpts.length) { best = i; bestOpts = opts; if (opts.length === 1) break; }
+    }
+    if (best < 0) return 1;
+    let count = 0;
+    for (const v of limit === 1 ? shuffle(bestOpts) : bestOpts) {
+      g[best] = v;
+      count += solve(g, limit - count);
+      if (count >= limit) return count;
+    }
+    g[best] = 0;
+    return count;
+  }
+
+  function generate(clues) {
+    const full = Array(81).fill(0); solve(full, 1);
+    const puzzle = full.slice();
+    let left = 81;
+    for (const i of shuffle([...Array(81).keys()])) {
+      if (left <= clues) break;
+      const keep = puzzle[i]; puzzle[i] = 0;
+      if (solve(puzzle.slice(), 2) !== 1) puzzle[i] = keep; else left--;
+    }
+    return { puzzle, solution: full };
+  }
+
+  // ---------- стан гри ----------
+  let G = null, sel = -1, notesMode = false, timer = 0;
+  // G = { level, puzzle, solution, cells, notes:[[...]], mistakes, hints, time, history:[], done }
+
+  function newGame(level) {
+    const L = LEVELS.find((l) => l.id === level);
+    const { puzzle, solution } = generate(L.clues);
+    G = { level, puzzle, solution, cells: puzzle.slice(), notes: Array.from({ length:81 }, () => []),
+          mistakes: 0, hints: 0, time: 0, history: [], done: false };
+    sel = -1; notesMode = false;
+    $('ov').classList.add('off');
+    save(); draw(); startTimer();
+  }
+
+  function save() { if (G && !G.blank) store.set('game', G.done ? null : G); }
+
+  // ---------- малювання ----------
+  function fit() {
+    const h = Math.min(innerHeight, (tg && tg.viewportStableHeight) || innerHeight);
+    document.getElementById('app').style.height = h + 'px';
+    const side = Math.floor(Math.min(innerWidth - 20, 500, h - 250) / 9) * 9;
+    const g = $('grid'); g.style.width = g.style.height = Math.max(225, side) + 'px';
+    g.style.fontSize = Math.max(225, side) / 9 * 0.55 + 'px';
+    document.querySelectorAll('.notes').forEach((n) => n.style.fontSize = Math.max(225, side) / 9 * 0.27 + 'px');
+  }
+  addEventListener('resize', fit);
+  if (tg && tg.onEvent) tg.onEvent('viewportChanged', fit);
+
+  function draw() {
+    if (!G) return;
+    const v = sel >= 0 ? G.cells[sel] : 0;
+    let html = '';
+    for (let i = 0; i < 81; i++) {
+      const c = ['c'];
+      if (G.puzzle[i]) c.push('given');
+      if (COL(i) % 3 === 2 && COL(i) < 8) c.push('bx');
+      if (ROW(i) % 3 === 2 && ROW(i) < 8) c.push('by');
+      if (i === sel) c.push('sel');
+      else if (v && G.cells[i] === v) c.push('same');
+      else if (sel >= 0 && (ROW(i) === ROW(sel) || COL(i) === COL(sel) || BOX(i) === BOX(sel))) c.push('peer');
+      if (G.cells[i] && G.cells[i] !== G.solution[i]) c.push('bad');
+      let inner = G.cells[i] || '';
+      if (!G.cells[i] && G.notes[i].length)
+        inner = '<div class="notes">' + [1,2,3,4,5,6,7,8,9].map((n) => `<span>${G.notes[i].includes(n) ? n : ''}</span>`).join('') + '</div>';
+      html += `<div class="${c.join(' ')}" data-i="${i}">${inner}</div>`;
+    }
+    $('grid').innerHTML = html;
+    // скільки кожної цифри ще треба поставити
+    let pad = '';
+    for (let n = 1; n <= 9; n++) {
+      const left = 9 - G.cells.filter((x, i) => x === n && x === G.solution[i]).length;
+      pad += `<button data-n="${n}" class="${left ? '' : 'done'}">${n}<small>${left || '✓'}</small></button>`;
+    }
+    $('pad').innerHTML = pad;
+    $('tNotes').classList.toggle('on', notesMode);
+    $('lvl').textContent = LEVELS.find((l) => l.id === G.level).name;
+    $('err').textContent = G.mistakes ? `❌ ${G.mistakes}` : '';
+    showTime();
+    fit();
+  }
+
+  const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  function showTime() { $('time').innerHTML = `<b>${fmt(G ? G.time : 0)}</b>`; }
+  function startTimer() {
+    clearInterval(timer);
+    timer = setInterval(() => { if (G && !G.done && !document.hidden && $('ov').classList.contains('off')) {
+      G.time++; showTime(); if (G.time % 5 === 0) save(); } }, 1000);
+  }
+
+  // ---------- дії ----------
+  $('grid').addEventListener('click', (e) => {
+    const el = e.target.closest('.c'); if (!el || !G || G.done) return;
+    sel = +el.dataset.i; haptic('light'); draw();
+  });
+
+  function put(n) {
+    if (!G || G.done || sel < 0 || G.puzzle[sel]) return;
+    if (G.cells[sel] && G.cells[sel] === G.solution[sel]) return;  // правильна цифра вже стоїть
+    if (notesMode && G.cells[sel]) return;
+    G.history.push({ i: sel, v: G.cells[sel], notes: G.notes[sel].slice(), peers: null });
+    if (notesMode) {
+      const k = G.notes[sel].indexOf(n);
+      if (k >= 0) G.notes[sel].splice(k, 1); else G.notes[sel].push(n);
+      haptic('light');
+    } else {
+      G.cells[sel] = n; G.notes[sel] = [];
+      if (n !== G.solution[sel]) { G.mistakes++; notify('error'); }
+      else {
+        haptic('medium');
+        // прибираємо цю цифру з нотаток у рядку, стовпці й квадраті
+        const peers = PEERS[sel].filter((j) => G.notes[j].includes(n));
+        peers.forEach((j) => G.notes[j].splice(G.notes[j].indexOf(n), 1));
+        G.history[G.history.length - 1].peers = { n, list: peers };
+      }
+    }
+    draw(); save(); checkWin();
+  }
+
+  function undo() {
+    const h = G && !G.done && G.history.pop(); if (!h) return;
+    G.cells[h.i] = h.v; G.notes[h.i] = h.notes;
+    if (h.peers) h.peers.list.forEach((j) => G.notes[j].push(h.peers.n));
+    sel = h.i; haptic('light'); draw(); save();
+  }
+
+  function erase() {
+    if (!G || G.done || sel < 0 || G.puzzle[sel]) return;
+    if (G.cells[sel] === G.solution[sel]) return;
+    G.history.push({ i: sel, v: G.cells[sel], notes: G.notes[sel].slice(), peers: null });
+    G.cells[sel] = 0; G.notes[sel] = []; draw(); save();
+  }
+
+  function hint() {
+    if (!G || G.done) return;
+    let i = sel >= 0 && G.cells[sel] !== G.solution[sel] ? sel : -1;
+    if (i < 0) { const empty = [...Array(81).keys()].filter((j) => G.cells[j] !== G.solution[j]); if (!empty.length) return;
+      i = empty[Math.floor(Math.random() * empty.length)]; }
+    G.history.push({ i, v: G.cells[i], notes: G.notes[i].slice(), peers: null });
+    G.cells[i] = G.solution[i]; G.notes[i] = []; G.hints++; sel = i;
+    notify('success'); draw();
+    const el = document.querySelector(`[data-i="${i}"]`); if (el) el.classList.add('flash');
+    save(); checkWin();
+  }
+
+  function checkWin() {
+    if (!G.cells.every((v, i) => v === G.solution[i])) return;
+    G.done = true; save(); notify('success');
+    const best = store.get('best') || {}, old = best[G.level];
+    const clean = !G.hints;
+    const record = clean && (!old || G.time < old);
+    if (record) { best[G.level] = G.time; store.set('best', best); }
+    const ov = $('ov');
+    ov.innerHTML = `<div class="big">${record ? '🏆' : '🎉'}</div><h1>${record ? 'Новий рекорд!' : 'Розв’язано!'}</h1>
+      <p>${LEVELS.find((l) => l.id === G.level).name} · ⏱ ${fmt(G.time)}<br>
+      Помилок: ${G.mistakes} · підказок: ${G.hints}${!clean ? '<br><small>З підказками рекорд не зараховується</small>' : ''}
+      ${old && !record && clean ? `<br>Рекорд: ${fmt(old)}` : ''}</p>
+      <div class="btns"><button id="oNew">Нова гра</button><button class="ghost" id="oExit">Вийти</button></div>`;
+    ov.classList.remove('off');
+    $('oNew').onclick = menu;
+    $('oExit').onclick = () => tg ? tg.close() : history.back();
+  }
+
+  function menu() {
+    const best = store.get('best') || {}, saved = store.get('game');
+    const ov = $('ov');
+    ov.innerHTML = `<div class="big">🔢</div><h1>Судоку</h1>
+      <p>Заповни клітинки цифрами 1–9 так, щоб у кожному рядку, стовпці й квадраті 3×3 вони не повторювались.</p>
+      <div class="lv">
+        ${saved && G !== saved ? `<button id="oCont">▶️ Продовжити <small>${fmt(saved.time)}</small></button>` : ''}
+        ${LEVELS.map((l) => `<button class="${saved ? 'ghost' : ''}" data-l="${l.id}">${l.name}<small>${best[l.id] ? '🏆 ' + fmt(best[l.id]) : ''}</small></button>`).join('')}
+      </div>`;
+    ov.classList.remove('off');
+    ov.querySelectorAll('[data-l]').forEach((b) => b.onclick = () => {
+      b.innerHTML = '<div class="spin" style="width:20px;height:20px;margin:auto"></div>';
+      setTimeout(() => newGame(b.dataset.l), 30);
+    });
+    if ($('oCont')) $('oCont').onclick = () => { G = saved; sel = -1; ov.classList.add('off'); draw(); startTimer(); };
+  }
+
+  $('pad').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) put(+b.dataset.n); });
+  $('tUndo').onclick = undo;
+  $('tErase').onclick = erase;
+  $('tNotes').onclick = () => { notesMode = !notesMode; haptic('light'); draw(); };
+  $('tHint').onclick = hint;
+  $('tNew').onclick = () => { save(); menu(); };
+  addEventListener('keydown', (e) => {  // для комп'ютера: цифри, стрілки, Backspace
+    if (!G) return;
+    if (/^[1-9]$/.test(e.key)) put(+e.key);
+    else if (e.key === 'Backspace' || e.key === 'Delete') erase();
+    else if (e.key.startsWith('Arrow') && sel >= 0) {
+      const d = { ArrowUp:-9, ArrowDown:9, ArrowLeft:-1, ArrowRight:1 }[e.key];
+      sel = (sel + d + 81) % 81; draw();
+    }
+  });
+  document.addEventListener('visibilitychange', save);
+
+  // порожня сітка під меню
+  G = { level:'easy', puzzle:Array(81).fill(0), solution:Array(81).fill(0), cells:Array(81).fill(0),
+        notes:Array.from({ length:81 }, () => []), mistakes:0, hints:0, time:0, history:[], done:true, blank:true };
+  draw();
+  menu();
+})();
+</script>
+</body>
+</html>
