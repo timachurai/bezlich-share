@@ -94,11 +94,14 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
 
   async function call(path, body) {
-    const r = await fetch(API + '/chess/' + path, { method:'POST', headers:{ 'Content-Type':'text/plain' },
-      body: JSON.stringify(Object.assign({ init: INIT, g: GID }, body)) });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || 'Помилка ' + r.status);
-    return data;
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), path === 'state' ? 40000 : 15000);
+    try {
+      const r = await fetch(API + '/chess/' + path, { method:'POST', headers:{ 'Content-Type':'text/plain' }, signal: stop.signal,
+        body: JSON.stringify(Object.assign({ init: INIT, g: GID }, body)) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) { const e = new Error(data.error || 'Помилка ' + r.status); e.gone = r.status === 404 && !!data.error; throw e; }
+      return data;
+    } finally { clearTimeout(t); }
   }
 
   // ---------- розмір дошки ----------
@@ -178,8 +181,7 @@
   }
 
   function finish() {
-    const won = /Перемога: (.+?) 🏆/.exec(S.result), me = S[S.me === 'w' ? 'white' : 'black'].name;
-    const iWon = won && won[1] === me, draw = !won;
+    const iWon = S.outcome === 'win', draw = S.outcome === 'draw';
     notify(iWon ? 'success' : draw ? 'warning' : 'error');
     const ov = $('ov');
     ov.innerHTML = `<div class="big">${iWon ? '🏆' : draw ? '🤝' : '♟'}</div>
@@ -193,6 +195,7 @@
 
   function apply(s, quiet) {
     const was = S;
+    if (was && s.v < was.v) return;   // запізніла відповідь зі старою позицією
     S = s;
     if (was && s.v !== was.v) {
       sel = null;
@@ -237,6 +240,7 @@
     busy = true; haptic('light');
     // одразу показуємо хід, не чекаючи сервера
     const from = sqOf(uci.slice(0, 2)), to = sqOf(uci.slice(2, 4));
+    const before = S;
     const optimistic = JSON.parse(JSON.stringify(S));
     optimistic.board[to] = uci[4] ? (S.me === 'w' ? uci[4].toUpperCase() : uci[4]) : optimistic.board[from];
     optimistic.board[from] = ''; optimistic.turn = S.me === 'w' ? 'b' : 'w'; optimistic.last = [from, to];
@@ -245,8 +249,10 @@
     try {
       const r = await call('move', { uci });
       if (r.error) toast(r.error);
-      apply(r.state, true);
-    } catch (e) { toast('Немає зв\'язку з ботом 🙈'); }
+      if (r.state.v >= S.v) apply(r.state, true);
+    } catch (e) {   // хід міг не дійти: повертаємо позицію, а loop() одразу звірить її з ботом
+      if (e.gone) { S = null; error(e.message); } else { S = before; draw(); toast('Немає зв\'язку з ботом 🙈 Спробуй ще раз'); }
+    }
     busy = false;
   }
 
@@ -255,7 +261,7 @@
       const r = await call('act', { a });
       if (r.error) toast(r.error); else if (okText) toast(okText);
       apply(r.state, true);
-    } catch (e) { toast('Немає зв\'язку з ботом 🙈'); }
+    } catch (e) { if (e.gone) { S = null; error(e.message); } else toast('Немає зв\'язку з ботом 🙈'); }
   }
   const confirmDo = (text, fn) => tg && tg.showConfirm ? tg.showConfirm(text, (ok) => ok && fn()) : (confirm(text) && fn());
   $('bDraw').onclick = () => S && (S.draw === 'rival' ? act('draw_yes') : act('draw', '🤝 Пропозицію надіслано'));
@@ -274,6 +280,7 @@
         if (!busy) apply(s);
         if (s.result) return;
       } catch (e) {
+        if (e.gone) { S = null; error(e.message); return; }   // бот перезапустився або партію давно закрито
         fails++;
         if (fails >= 3 && !S) { error(e.message); return; }
         if (fails >= 3) toast('Немає зв\'язку з ботом — пробую ще…');
@@ -285,6 +292,7 @@
   setInterval(() => { if (S && S.away > 0) { S.away--; if (!busy) draw(); } }, 1000);
 
   function error(text) {
+    $('bDraw').disabled = $('bResign').disabled = true; $('bAway').style.display = 'none';
     $('status').innerHTML = `🙈 ${esc(text || 'Не вдалося зʼєднатися з ботом.')}<small>Відкрий дошку ще раз із повідомлення бота.</small>`;
   }
   fit();
