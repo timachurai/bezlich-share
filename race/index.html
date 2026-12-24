@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Білчині перегони · Безліч</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<meta name="claude:search" content="A 3D sled racing game in Ukrainian, played in the browser. You steer a photographed figurine of two white squirrels on a snowy tree stump against five Christmas-decoration rivals over three laps of a winter forest track, drifting, jumping and collecting golden acorns for boost. Kart racer, arcade racing game, squirrel race.">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;900&display=swap">
+<style>
+:root{color-scheme:light;--ink:#2b211c;--snow:#fffaf3;--red:#c8202f;--green:#1f5a41}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:#f0b992;color:var(--ink);font:500 16px/1.45 Rubik,"Avenir Next",system-ui,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas#view{position:fixed;inset:0;width:100%;height:100%;display:block}
+[hidden]{display:none!important}
+button{font:inherit;color:inherit;border:0;cursor:pointer;min-height:44px}
+button:focus-visible,input:focus-visible+span{outline:3px solid var(--ink);outline-offset:3px}
+.panel{position:fixed;left:0;right:0;bottom:0;background:var(--snow);padding:22px max(5vw,18px) max(22px,env(safe-area-inset-bottom));display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:14px 40px;align-items:center}
+h1,h2{margin:0;font-weight:900;font-size:clamp(32px,5.4vw,52px);line-height:1.05}
+p{margin:6px 0 0;max-width:52ch}
+fieldset{border:0;margin:0 0 12px;padding:0;display:flex;gap:6px}
+legend{padding:0 0 6px;font-weight:700}
+fieldset label{flex:1;position:relative}
+fieldset input{position:absolute;opacity:0}
+fieldset span{display:grid;place-items:center;height:44px;border-radius:10px;background:#efe3d5;cursor:pointer}
+fieldset input:checked+span{background:var(--green);color:#fff;font-weight:700}
+.go{width:100%;background:var(--red);color:#fff;font-weight:900;font-size:21px;border-radius:12px;height:58px}
+.go:hover{background:#a91825}
+.alt{width:100%;background:#efe3d5;border-radius:12px;margin-top:8px;font-weight:700}
+.keys{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px}
+kbd{font:700 13px Rubik,sans-serif;background:var(--ink);color:#fff;border-radius:5px;padding:2px 7px}
+#hud{position:fixed;inset:0;pointer-events:none;color:#fff;font-weight:700;text-shadow:0 2px 0 rgba(43,33,28,.75),0 0 10px rgba(43,33,28,.45)}
+#place{position:absolute;left:20px;top:12px;font-size:66px;font-weight:900;line-height:1}
+#place small{font-size:24px}
+#lap{position:absolute;left:22px;top:82px;font-size:19px;font-variant-numeric:tabular-nums}
+#map{position:absolute;right:16px;top:66px;width:132px;height:132px}
+#speed{position:absolute;right:22px;bottom:18px;text-align:right;font-size:52px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+#speed small{font-size:16px}
+#boost{position:absolute;left:50%;bottom:22px;width:min(300px,40vw);transform:translateX(-50%);text-align:center;font-size:15px}
+#boost i{display:block;height:16px;border-radius:9px;background:rgba(43,33,28,.65);overflow:hidden;margin-top:4px;border:2px solid #fff}
+#boost b{display:block;height:100%;width:0;background:#ffc64a}
+#msg{position:absolute;left:0;right:0;top:27%;text-align:center;font-size:clamp(40px,10vw,96px);font-weight:900;line-height:1}
+#top{position:fixed;right:14px;top:12px;display:flex;gap:8px}
+#top button,#pad button{background:rgba(43,33,28,.72);color:#fff;border-radius:11px;font-weight:700;padding:0 14px;font-size:14px}
+#pad{position:fixed;inset:auto 0 env(safe-area-inset-bottom) 0;height:190px;pointer-events:none}
+#pad button{position:absolute;pointer-events:auto;height:74px;width:74px;padding:0;font-size:15px;touch-action:none}
+#pad .l{left:14px;bottom:20px}#pad .r{left:98px;bottom:20px}#pad .d{right:98px;bottom:20px}#pad .b{right:14px;bottom:20px;background:var(--red)}#pad .s{right:14px;bottom:104px;height:54px}
+.touch #speed{bottom:172px}.touch #boost{bottom:112px;left:14px;transform:none;width:158px}.touch .keys{display:none}
+ol{margin:0;padding:0;list-style:none}
+li{display:grid;grid-template-columns:28px 1fr auto;padding:5px 10px;border-radius:8px;font-variant-numeric:tabular-nums}
+li.me{background:var(--green);color:#fff;font-weight:700}
+@media(max-width:640px){.panel{grid-template-columns:minmax(0,1fr);padding-top:16px}#map{width:96px;height:96px}#place{font-size:52px}#lap{top:66px;font-size:16px}#speed{font-size:40px}}
+@media(max-height:480px){.panel{padding-block:10px;gap:6px 30px}.keys{display:none}h1,h2{font-size:28px}}
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="Гоночна траса"></canvas>
+<div id="hud" hidden>
+  <div id="place"></div><div id="lap"></div><canvas id="map" width="264" height="264"></canvas>
+  <div id="boost">Ривок<i><b></b></i></div><div id="speed"></div><div id="msg" role="status"></div>
+</div>
+<div id="top" hidden><button id="mute">Звук: так</button><button id="pause">Пауза</button></div>
+<div id="pad" hidden><button class="l" data-k="left">Ліво</button><button class="r" data-k="right">Право</button><button class="d" data-k="drift">Занос</button><button class="b" data-k="boost">Ривок</button><button class="s" data-k="down">Гальмо</button></div>
+<section class="panel" id="menu">
+  <div><h1>Білчині перегони</h1><p id="intro">Дві білочки, один пеньок, санчата й три кола засніженим лісом. Обжени п’ятьох суперників з ялинкової полиці.</p></div>
+  <div><fieldset><legend>Суперники</legend>
+    <label><input type="radio" name="lvl" id="lvl0" value="0"><span>Легкі</span></label>
+    <label><input type="radio" name="lvl" id="lvl1" value="1" checked><span>Звичні</span></label>
+    <label><input type="radio" name="lvl" id="lvl2" value="2"><span>Швидкі</span></label></fieldset>
+    <button class="go" id="start" disabled>Завантаження…</button></div>
+  <div class="keys"><span><kbd>↑ ↓ ← →</kbd> або <kbd>WASD</kbd> їхати</span><span><kbd>Пробіл</kbd> занос: відпусти й дістанеш прискорення</span><span><kbd>Shift</kbd> ривок за жолуді</span><span><kbd>Q</kbd> озирнутися</span><span><kbd>R</kbd> на трасу</span></div>
+</section>
+<section class="panel" id="paused" hidden><div><h2>Пауза</h2><p>Білочки гріють лапки.</p></div><div><button class="go" id="resume">Продовжити</button><button class="alt" id="quit">До меню</button></div></section>
+<section class="panel" id="result" hidden><div><h2 id="rtitle"></h2><p id="rtext"></p><div style="margin-top:14px"><button class="go" id="again">Ще раз</button><button class="alt" id="tomenu">До меню</button></div></div><ol id="table"></ol></section>
+<script src="three.js"></script>
+<script src="hero.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
