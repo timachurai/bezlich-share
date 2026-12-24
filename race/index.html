@@ -50,7 +50,14 @@ kbd{font:700 13px Rubik,sans-serif;background:var(--ink);color:#fff;border-radiu
 ol{margin:0;padding:0;list-style:none}
 li{display:grid;grid-template-columns:28px 1fr auto;padding:5px 10px;border-radius:8px;font-variant-numeric:tabular-nums}
 li.me{background:var(--green);color:#fff;font-weight:700}
-@media(max-width:640px){.panel{grid-template-columns:minmax(0,1fr);padding-top:16px}#map{width:96px;height:96px}#place{font-size:52px}#lap{top:66px;font-size:16px}#speed{font-size:40px}}
+#net{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:var(--red);color:#fff;font-weight:700;border-radius:10px;padding:8px 14px;max-width:80vw;text-align:center;z-index:3}
+ul{margin:12px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px}
+ul li{display:flex;align-items:center;gap:8px;background:#efe3d5;padding:8px 10px}
+ul li i,li span i{flex:none;display:inline-block;width:14px;height:14px;border-radius:50%}
+ul li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li span i{margin-right:8px;vertical-align:-1px;border:2px solid #fff}
+button:disabled{opacity:.55;cursor:default}
+@media(max-width:640px){.panel{grid-template-columns:minmax(0,1fr);padding-top:16px}#map{width:96px;height:96px}#place{font-size:52px}#lap{top:66px;font-size:16px}#speed{font-size:40px}#boost{left:22px;transform:none;text-align:left}}
 @media(max-height:480px){.panel{padding-block:10px;gap:6px 30px}.keys{display:none}h1,h2{font-size:28px}}
 </style>
 </head>
@@ -71,10 +78,22 @@ li.me{background:var(--green);color:#fff;font-weight:700}
     <button class="go" id="start" disabled>Завантаження…</button></div>
   <div class="keys"><span><kbd>↑ ↓ ← →</kbd> або <kbd>WASD</kbd> їхати</span><span><kbd>Пробіл</kbd> занос: відпусти й дістанеш прискорення</span><span><kbd>Shift</kbd> ривок за жолуді</span><span><kbd>Q</kbd> озирнутися</span><span><kbd>R</kbd> на трасу</span></div>
 </section>
-<section class="panel" id="paused" hidden><div><h2>Пауза</h2><p>Білочки гріють лапки.</p></div><div><button class="go" id="resume">Продовжити</button><button class="alt" id="quit">До меню</button></div></section>
+<div id="net" role="status" hidden></div>
+<section class="panel" id="lobby" hidden>
+  <div><h2>Гонка з друзями</h2><p id="lwait">Під’єднуюся до кімнати…</p><ul id="lplayers"></ul></div>
+  <div><div id="lhost" hidden>
+    <fieldset><legend>Іграшки-суперники</legend>
+      <label><input type="radio" name="olvl" id="olvl9" value="9"><span>Без них</span></label>
+      <label><input type="radio" name="olvl" id="olvl0" value="0"><span>Легкі</span></label>
+      <label><input type="radio" name="olvl" id="olvl1" value="1" checked><span>Звичні</span></label>
+      <label><input type="radio" name="olvl" id="olvl2" value="2"><span>Швидкі</span></label></fieldset>
+    <button class="go" id="lstart">Почати гонку</button></div>
+    <button class="alt" id="linvite">Запросити друзів</button></div>
+</section>
+<section class="panel" id="paused" hidden><div><h2 id="ptitle">Пауза</h2><p id="ptext">Білочки гріють лапки.</p></div><div><button class="go" id="resume">Продовжити</button><button class="alt" id="quit">До меню</button></div></section>
 <section class="panel" id="result" hidden><div><h2 id="rtitle"></h2><p id="rtext"></p><div style="margin-top:14px"><button class="go" id="again">Ще раз</button><button class="alt" id="tomenu">До меню</button></div></div><ol id="table"></ol></section>
-<script src="three.js"></script>
-<script src="hero.js"></script>
-<script src="game.js"></script>
+<script src="three.js?v=2"></script>
+<script src="hero.js?v=2"></script>
+<script src="game.js?v=2"></script>
 </body>
 </html>

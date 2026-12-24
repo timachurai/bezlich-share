@@ -229,10 +229,45 @@ function racer(name, color, body) {
   return { name, color, root, tilt, x: 0, y: 0, z: 0, h: 0, vy: 0, v: 0, s: 0, lat: 0, lean: 0, boost: 0, finish: 0, spin: 0, air: false };
 }
 let waiting = 2, ready = false;
-function heroLoaded() { if (--waiting) return; ready = true; $('start').disabled = false; $('start').textContent = 'Поїхали'; }
+function heroLoaded() { if (--waiting) return; ready = true; if (net) drawLobby(); $('start').disabled = false; $('start').textContent = 'Поїхали'; }
 const me = racer('Білочки', '#c8202f', heroMesh());
 const bots = RIVALS.map(([n, c, f], i) => { const b = new T3.Mesh(merge(f()), shiny); b.castShadow = true; return Object.assign(racer(n, c, b), { k: i, bot: true, want: 0, think: 0 }); });
-const all = [me, ...bots];
+let all = [me, ...bots];
+
+/* ---------- Онлайн: чужі санчата ---------- */
+const QS = new URLSearchParams(location.search), API = QS.get('api'), ROOM = QS.get('room');
+const COLORS = ['#c8202f', '#2f6db0', '#1f8a55', '#d99a1b', '#7a3b8f', '#d4568c']; // колір санчат за місцем у кімнаті
+let net = null;                       // стан кімнати, коли граємо онлайн
+const friends = new Map();            // місце -> санчата друга
+function tag(name, color) {
+  const t = canvasTex(512, 112, (c, w, h) => {
+    c.font = '800 58px Rubik, "Arial Black", sans-serif'; const s = Math.min(w - 8, c.measureText(name).width + 60);
+    c.fillStyle = color; c.beginPath(); c.roundRect((w - s) / 2, 6, s, h - 12, 26); c.fill(); c.lineWidth = 6; c.strokeStyle = '#fff'; c.stroke();
+    c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(name, w / 2, h / 2 + 3, w - 60);
+  });
+  const s = new T3.Sprite(new T3.SpriteMaterial({ map: t, fog: false, toneMapped: false })); s.scale.set(4, .875, 1); s.position.y = 5.7; return s;
+}
+function friend(slot, name) {
+  let r = friends.get(slot);
+  if (r && r.name === name) return r;
+  if (r) { scene.remove(r.root); all = all.filter(x => x !== r); }
+  const body = me.tilt.children[1].clone(); if (touch) body.castShadow = false;
+  r = racer(name, COLORS[slot], body); r.root.add(tag(name, COLORS[slot])); r.root.visible = false;
+  Object.assign(r, { friend: true, slot, k: slot }); friends.set(slot, r); return r;
+}
+const packed = v => Math.round(v * 100) / 100;
+function pack(r) { const q = at(r.s, r.lat); return [r.s, r.lat, r.v, angle(r.h + (r.slip || 0) - q.h), r.y - q.y, (r.air ? 1 : 0) + (r.boost > 0 ? 2 : 0), r.finish].map(packed); }
+function unpack(r, d) { r.net = { s: d[0], lat: d[1], v: d[2], rel: d[3], up: d[4], air: !!(d[5] & 1), boost: !!(d[5] & 2), at: performance.now() }; if (d[6]) r.finish = d[6]; }
+// Санчата, які рахує інший телефон: їдемо за надісланими позиціями, плавно виправляючи різницю
+function follow(r, dt) {
+  const n = r.net; if (!n) { const q = at(r.s, r.lat); Object.assign(r, { x: q.x, y: q.y, z: q.z, gi: q.i }); return; }
+  const age = (performance.now() - n.at) / 1000 + net.lag, live = age < 1.2, goal = n.s + n.v * Math.min(age, 1.2);
+  r.v = live ? n.v : 0; r.s += r.v * dt; const e = goal - r.s; r.s = Math.abs(e) > 30 ? goal : r.s + e * (1 - Math.exp(-6 * dt));
+  r.lat = damp(r.lat, n.lat, 9, dt); r.rel = damp(r.rel || 0, n.rel, 10, dt); r.up = damp(r.up || 0, n.up, 14, dt);
+  const q = at(r.s, r.lat); r.x = q.x; r.z = q.z; r.gi = q.i; r.h = q.h + r.rel; r.y = q.y + r.up; r.vy = 0; r.slip = 0; r.air = n.air;
+  r.lean = damp(r.lean, clamp(-r.rel * .5, -.2, .2), 6, dt); r.boost = n.boost ? .1 : 0;
+  if (!r.air && r.v > 10 && Math.random() < r.v / 110) puff(r, 1, 2.5, n.boost ? GOLD : WHITE);
+}
 
 /* ---------- Сніг ---------- */
 const flakeTex = canvasTex(64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, '#fff'); g.addColorStop(.4, 'rgba(255,255,255,.8)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); });
@@ -274,16 +309,16 @@ function tone(f, len = .15, type = 'triangle', vol = .15, to = f, delay = 0) {
 /* ---------- Керування ---------- */
 const keys = {}, KEY = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'drift', ShiftLeft: 'boost', ShiftRight: 'boost', KeyQ: 'back' };
 addEventListener('keydown', e => {
-  if (KEY[e.code] && mode !== 'menu' && mode !== 'over') { keys[KEY[e.code]] = true; if (mode !== 'pause') e.preventDefault(); }
+  if (KEY[e.code] && !['menu', 'over', 'lobby'].includes(mode) && $('paused').hidden) { keys[KEY[e.code]] = true; if (mode !== 'pause') e.preventDefault(); }
   if (e.repeat) return;
   if (e.code === 'KeyR' && mode === 'race') respawn();
-  if (e.code === 'KeyP' || e.code === 'Escape') mode === 'pause' ? resume() : pause();
+  if (e.code === 'KeyP' || e.code === 'Escape') mode === 'pause' || (net && !$('paused').hidden) ? resume() : pause();
   if (e.code === 'KeyM') mute();
 });
 addEventListener('keyup', e => { if (KEY[e.code]) keys[KEY[e.code]] = false; });
 const release = () => { for (const k in keys) keys[k] = false; };
-addEventListener('blur', () => { release(); pause(); });
-document.addEventListener('visibilitychange', () => document.hidden && pause());
+addEventListener('blur', () => { release(); if (!net) pause(); });
+document.addEventListener('visibilitychange', () => { if (net) { release(); tell({ t: 'away', v: document.hidden || mode === 'lobby' }); } else if (document.hidden) pause(); });
 document.querySelectorAll('#pad button').forEach(b => {
   b.addEventListener('pointerdown', e => { e.preventDefault(); keys[b.dataset.k] = true; try { b.setPointerCapture(e.pointerId); } catch {} });
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(n, () => keys[b.dataset.k] = false);
@@ -296,27 +331,40 @@ const say = (t, s = 1.2) => { $('msg').textContent = t; msgT = s; };
 const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 function setup() {
   time = 0; meter = 40; drift = driftT = 0; lapNo = 1; lapStart = 0; bestLap = 0; wrongT = 0; shake = 0;
-  const order = mode === 'menu' ? [me, ...bots] : [...bots, me]; // у меню білочки попереду, на старті останні
+  const order = net ? net.order || [me, ...bots] : mode === 'menu' ? [me, ...bots] : [...bots, me]; // у меню білочки попереду, на старті останні
+  for (const r of [me, ...bots, ...friends.values()]) r.root.visible = order.includes(r);
+  all = [...order];
   order.forEach((r, i) => {
     r.s = -7 - Math.floor(i / 2) * 7 - (i % 2) * 2.5; r.lat = i % 2 ? 4 : -4; Object.assign(r, at(r.s, r.lat)); r.gi = r.i;
-    Object.assign(r, { v: 0, vy: 0, lean: 0, boost: 0, finish: 0, spin: 0, air: false, want: r.lat, think: 0, hit: 0, inPad: false, slip: 0 });
+    Object.assign(r, { v: 0, vy: 0, lean: 0, boost: 0, finish: 0, spin: 0, air: false, want: r.lat, think: 0, hit: 0, inPad: false, slip: 0, net: null, rel: 0, up: 0 });
   });
   move = me.h; for (const a of acorns) a.off = 0;
   all.forEach(pose); hud();
 }
-function show(id) { for (const p of ['menu', 'paused', 'result']) $(p).hidden = p !== id; const play = !id; $('hud').hidden = !(play || id === 'paused'); $('top').hidden = !play; $('pad').hidden = !(play && touch); }
+function show(id) { for (const p of ['menu', 'paused', 'result', 'lobby']) $(p).hidden = p !== id; const play = !id; $('hud').hidden = !(play || id === 'paused'); $('top').hidden = !play; $('pad').hidden = !(play && touch); }
 function menu() { mode = 'menu'; setup(); show('menu'); const b = +store.get('squirrel-best-' + level); $('intro').textContent = 'Дві білочки, один пеньок, санчата й три кола засніженим лісом. Обжени п’ятьох суперників з ялинкової полиці.' + (b ? ` Твій рекорд: ${fmt(b)}.` : ''); }
 function start() { if (!ready) return; audio(); level = +document.querySelector('[name=lvl]:checked').value; store.set('squirrel-level', level); release(); mode = 'count'; setup(); count = 3.6; show(null); say('3', 9); tone(330, .2); snapCam(); document.activeElement?.blur(); }
-function pause() { if (mode !== 'race' && mode !== 'count') return; before = mode; mode = 'pause'; release(); show('paused'); $('resume').focus(); }
-function resume() { if (mode !== 'pause') return; mode = before; show(null); document.activeElement?.blur(); }
+function pause() {
+  if (mode !== 'race' && mode !== 'count') return;
+  if (net) { release(); $('ptitle').textContent = 'Гонка триває'; $('ptext').textContent = 'Друзі не чекають: в онлайні паузи немає.'; $('quit').textContent = 'Вийти до кімнати'; show('paused'); return; }
+  before = mode; mode = 'pause'; release(); show('paused'); $('resume').focus(); }
+function resume() { if (net) { show(null); return; } if (mode !== 'pause') return; mode = before; show(null); document.activeElement?.blur(); }
 function mute() { muted = !muted; store.set('squirrel-mute', muted ? '1' : '0'); $('mute').textContent = 'Звук: ' + (muted ? 'ні' : 'так'); }
 function respawn() { const s = me.s; Object.assign(me, at(s, 0)); me.gi = me.i; me.s = s; me.lat = 0; me.v = 8; me.vy = 0; me.air = false; me.slip = 0; move = me.h; drift = 0; puff(me, 30, 5); snapCam(); }
 function results() {
-  mode = 'over'; const list = ranking(), pos = list.indexOf(me) + 1, key = 'squirrel-best-' + level, old = +store.get(key), rec = !old || me.finish < old; if (rec) store.set(key, me.finish);
+  mode = 'over'; if (net) { netResults(); show('result'); return; }
+  const list = ranking(), pos = list.indexOf(me) + 1, key = 'squirrel-best-' + level, old = +store.get(key), rec = !old || me.finish < old; if (rec) store.set(key, me.finish);
   $('rtitle').textContent = pos === 1 ? 'Перемога!' : `${pos}${suffix[pos] || '-те'} місце`;
   $('rtext').textContent = `Час ${fmt(me.finish)}, найкраще коло ${fmt(bestLap)}. ` + (rec ? 'Це новий рекорд.' : `Рекорд ${fmt(old)}.`);
   $('table').replaceChildren(...list.map((r, i) => { const li = document.createElement('li'); if (r === me) li.className = 'me'; for (const t of [i + 1, r.name, r.finish ? fmt(r.finish) : 'ще їде']) { const s = document.createElement('span'); s.textContent = t; li.append(s); } return li; }));
   show('result'); $('again').focus();
+}
+function netResults() {
+  const list = ranking(), pos = list.indexOf(me) + 1, lead = net.room.lead === net.room.me, busy = net.room.racing;
+  $('rtitle').textContent = pos === 1 ? 'Перемога!' : `${pos}${suffix[pos] || '-те'} місце`;
+  $('rtext').textContent = `Час ${fmt(me.finish)}, найкраще коло ${fmt(bestLap)}. ` + (busy ? 'Чекаємо, поки доїдуть друзі.' : lead ? 'Можна починати нову гонку.' : `Нову гонку починає ${leadName()}.`);
+  $('table').replaceChildren(...list.map((r, i) => { const li = document.createElement('li'); if (r === me) li.className = 'me'; const a = document.createElement('span'), b = document.createElement('span'), c = document.createElement('span'); a.textContent = i + 1; if (r.friend || r === me) { const dot = document.createElement('i'); dot.style.background = COLORS[r === me ? net.room.me : r.slot]; b.append(dot); } b.append(r === me ? `${net.name} (ти)` : r.name); c.textContent = r.finish ? fmt(r.finish) : 'ще їде'; li.append(a, b, c); return li; }));
+  $('again').disabled = !lead || busy; $('again').textContent = lead ? 'Ще раз' : `Чекаємо: ${leadName()}`; $('tomenu').textContent = 'До кімнати';
 }
 const ranking = () => [...all].sort((a, b) => a.finish && b.finish ? a.finish - b.finish : a.finish ? -1 : b.finish ? 1 : b.s - a.s);
 
@@ -384,7 +432,7 @@ function drive(dt) {
   if (!me.finish) {
     if (me.s >= lapNo * LEN) {
       const t = time - lapStart; lapStart = time; bestLap = bestLap ? Math.min(bestLap, t) : t; lapNo++;
-      if (lapNo > LAPS) { me.finish = time; const p = ranking().indexOf(me) + 1; say(p === 1 ? 'Перемога!' : 'Фініш!', 3); [523, 659, 784, 1047].forEach((f, i) => tone(f, .3, 'triangle', .16, f, i * .13)); overT = 3; }
+      if (lapNo > LAPS) { me.finish = time; if (net) tell({ t: 'fin', time: packed(time) }); const p = ranking().indexOf(me) + 1; say(p === 1 ? 'Перемога!' : 'Фініш!', 3); [523, 659, 784, 1047].forEach((f, i) => tone(f, .3, 'triangle', .16, f, i * .13)); overT = 3; }
       else { say(lapNo === LAPS ? 'Останнє коло!' : `Коло ${lapNo}`, 1.5); tone(660, .15); tone(880, .25, 'triangle', .15, 880, .14); }
     }
     const back = Math.cos(angle(move - Math.atan2(TX[me.gi], TZ[me.gi]))) < -.3 && me.v > 4; wrongT = back ? wrongT + dt : 0; if (wrongT > .8) say('Не туди!', .3);
@@ -397,7 +445,7 @@ function bot(b, dt) {
   if (b.think <= 0) { b.think = .8 + rnd() * 1.4; b.want = clamp(ahead * 330 + (rnd() - .5) * 9, -7.5, 7.5); }
   for (const m of mounds) { let d = (m.s - b.s) % LEN; if (d < 0) d += LEN; if (d < 34 && Math.abs(b.want - m.lat) < 3.6) b.want = m.lat > 0 ? m.lat - 4.6 : m.lat + 4.6; }
   for (const o of all) if (o !== b) { const d = o.s - b.s; if (d > 0 && d < 8 && Math.abs(o.lat - b.lat) < 2.6 && o.v < b.v + 2) b.want = clamp(o.lat + (o.lat > 0 ? -4 : 4), -8, 8); }
-  const gap = b.s - me.s, band = me.finish ? 1 : clamp(1 - gap * .0009, .93, 1.07); // легке «гумове» вирівнювання
+  const people = all.filter(r => !r.bot && !r.finish), gap = people.length ? b.s - people.reduce((a, r) => a + r.s, 0) / people.length : 0, band = !people.length ? 1 : clamp(1 - gap * .0009, .93, 1.07); // легке «гумове» вирівнювання
   const top = VMAX * LEVELS[level] * (1 + (b.k - 2) * .013) * band * (1 - clamp(Math.abs(ahead) * 5.5, 0, .2)) + (b.boost > 0 ? 9 : 0);
   b.boost = Math.max(0, b.boost - dt);
   if (!b.air) b.v += clamp(top - b.v, -20 * dt, 15 * (1 - b.v / 70) * dt);
@@ -411,16 +459,19 @@ function bumps() {
   for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
     const a = all[i], b = all[j], ds = b.s - a.s, dl = b.lat - a.lat; if (Math.abs(ds) > 3.7 || Math.abs(dl) > 2.5 || Math.abs(a.y - b.y) > 2.5) continue;
     const push = (2.5 - Math.abs(dl)) * .5 * (dl >= 0 ? 1 : -1);
-    if (a === me) { const k = me.gi; me.x += TZ[k] * push; me.z -= TX[k] * push; me.lat -= push; b.lat = clamp(b.lat + push, -9, 9); if (Math.abs(ds) > 2 && !(me.hit > 0)) { if (ds > 0 && me.v > b.v) { const m = (me.v + b.v) / 2; b.v = m + 3; me.v = m - 1; } else if (ds < 0 && b.v > me.v) { me.v += 2; b.v -= 5; } me.hit = .3; shake = Math.max(shake, .35); buzz('medium'); tone(170, .12, 'square', .07, 90); } }
+    if (a === me) { const k = me.gi; me.x += TZ[k] * push; me.z -= TX[k] * push; me.lat -= push; if (!net) b.lat = clamp(b.lat + push, -9, 9); if (Math.abs(ds) > 2 && !(me.hit > 0)) { if (ds > 0 && me.v > b.v) { const m = (me.v + b.v) / 2; b.v = m + 3; me.v = m - 1; } else if (ds < 0 && b.v > me.v) { me.v += 2; b.v -= 5; } me.hit = .3; shake = Math.max(shake, .35); buzz('medium'); tone(170, .12, 'square', .07, 90); } }
+    else if (a.friend || b.friend || (net && !net.sim)) { const t = !net.sim || (a.friend && b.friend) ? null : a.friend ? b : a; if (t) t.lat = clamp(t.lat + (t === a ? -push : push), -9, 9); }
     else { a.lat = clamp(a.lat - push * .5, -9, 9); b.lat = clamp(b.lat + push * .5, -9, 9); if (Math.abs(dl) < 1.2) (ds > 0 ? a : b).v *= 1 - .8 / 60; }
   }
 }
 function update(dt) {
   if (mode === 'count') {
-    const was = Math.ceil(count - .6); count -= dt; const now = Math.ceil(count - .6);
+    const was = Math.ceil(count - .6); count = net ? (net.t0 - performance.now()) / 1000 + .6 : count - dt; if (net) for (const r of all) if (r !== me && r.net) follow(r, dt); const now = Math.ceil(count - .6);
     if (now !== was) { if (now > 0) { say(String(now), 9); tone(330, .2); } else { mode = 'race'; say('Гайда!', 1); tone(660, .5); } }
   } else if (mode === 'race' || mode === 'over') {
-    time += dt; drive(dt); for (const b of bots) bot(b, dt); bumps();
+    time = net ? (performance.now() - net.t0) / 1000 : time + dt;
+    drive(dt); for (const r of all) if (r !== me) r.friend || (net && !net.sim) ? follow(r, dt) : bot(r, dt);
+    bumps();
     for (const a of acorns) if (a.off > 0) a.off -= dt;
     if (mode === 'race' && me.finish && (overT -= dt) <= 0) results();
   }
@@ -437,8 +488,8 @@ function pose(r) {
 const cam = new T3.Vector3(), look = new T3.Vector3(); let camH = 0;
 function snapCam() { camH = me.h; cam.set(me.x - Math.sin(camH) * 10, me.y + 5.4, me.z - Math.cos(camH) * 10); }
 function view(dt) {
-  if (mode === 'menu') {
-    const a = me.h + (calm ? .35 : .35 + Math.sin(clock * .35) * .45), wide = innerWidth > 640, d = wide ? 9.5 : 12.5;
+  if (mode === 'menu' || mode === 'lobby') {
+    const a = me.h - (calm ? .35 : .35 + Math.sin(clock * .35) * .45), wide = innerWidth > 640, d = wide ? 9.5 : 12.5;
     camera.position.set(me.x + Math.sin(a) * d, me.y + 3.2, me.z + Math.cos(a) * d);
     camera.fov = 48; camera.lookAt(me.x, me.y + (wide ? 1.3 : -.2), me.z);
   } else if (mode === 'over') {
@@ -467,11 +518,11 @@ const ms = 228 / Math.max(mb.x1 - mb.x0, mb.z1 - mb.z0), mx = x => 264 - (18 + (
 const path = new Path2D(); P.forEach((p, i) => path[i ? 'lineTo' : 'moveTo'](mx(p.x), mz(p.z))); path.closePath();
 const suffix = { 1: '-ше', 2: '-ге', 3: '-тє' };
 function hud() {
-  const r = ranking().indexOf(me) + 1, pl = $('place'); if (pl.dataset.r !== String(r)) { pl.dataset.r = r; pl.textContent = r; const s = document.createElement('small'); s.textContent = (suffix[r] || '-те') + ' з 6'; pl.append(s); }
+  const r = ranking().indexOf(me) + 1, pl = $('place'); if (pl.dataset.r !== r + '/' + all.length) { pl.dataset.r = r + '/' + all.length; pl.textContent = r; const s = document.createElement('small'); s.textContent = (suffix[r] || '-те') + ` з ${all.length}`; pl.append(s); }
   $('lap').textContent = `Коло ${Math.min(lapNo, LAPS)}/${LAPS}   ${fmt(me.finish || time)}`;
   $('speed').innerHTML = `${Math.round(Math.abs(me.v) * 3.6)}<small> км/год</small>`; $('boost').querySelector('b').style.width = meter + '%';
   const c = mapC; c.clearRect(0, 0, 264, 264); c.lineJoin = 'round'; c.lineWidth = 17; c.strokeStyle = 'rgba(43,33,28,.8)'; c.stroke(path); c.lineWidth = 9; c.strokeStyle = '#fff'; c.stroke(path);
-  for (const b of [...bots, me]) { c.beginPath(); c.arc(mx(b.x), mz(b.z), b === me ? 12 : 8, 0, 7); c.fillStyle = b === me ? '#c8202f' : b.color === '#c8202f' ? '#8a5a3c' : b.color; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); }
+  for (const b of [...all.filter(r => r !== me), me]) { c.beginPath(); c.arc(mx(b.x), mz(b.z), b === me ? 12 : 8, 0, 7); c.fillStyle = b === me ? (net?.room ? COLORS[net.room.me] : '#c8202f') : b.friend ? b.color : net ? '#8d8078' : b.color === '#c8202f' ? '#8a5a3c' : b.color; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); }
 }
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; }
 addEventListener('resize', resize); resize();
@@ -487,11 +538,80 @@ function frame(t) {
   if (ac) { const on = !muted && mode === 'race'; slideGain.gain.setTargetAtTime(on && !me.air ? clamp(me.v / 50, 0, 1) * .1 + (drift ? .09 : 0) : 0, ac.currentTime, .06); slideFilter.frequency.setTargetAtTime(300 + me.v * 22 + (drift ? 900 : 0), ac.currentTime, .06); }
   renderer.render(scene, camera);
 }
-$('start').onclick = $('again').onclick = start; $('pause').onclick = pause; $('resume').onclick = resume; $('mute').onclick = mute; $('quit').onclick = $('tomenu').onclick = menu;
+$('start').onclick = start; $('again').onclick = () => net ? netStart() : start(); $('pause').onclick = pause; $('resume').onclick = resume; $('mute').onclick = mute; $('quit').onclick = $('tomenu').onclick = () => net ? lobby(true) : menu();
 if (muted) $('mute').textContent = 'Звук: ні';
 { const l = store.get('squirrel-level'); if (l !== null && $('lvl' + l)) { $('lvl' + l).checked = true; level = +l; } }
 document.body.classList.toggle('touch', touch);
-menu(); snapCam(); requestAnimationFrame(frame);
+
+/* ---------- Онлайн: кімната ---------- */
+const tell = m => { if (net?.ws?.readyState === 1) net.ws.send(JSON.stringify(m)); };
+const leadName = () => net.room.players.find(p => p.i === net.room.lead)?.name || 'друг';
+function notice(t) { $('net').hidden = !t; $('net').textContent = t || ''; }
+function lobby(quit) { if (quit && !me.finish) tell({ t: 'quit' }); tell({ t: 'away', v: true }); // іграшки хай рахує той, хто ще на трасі
+  net.order = null; mode = 'lobby'; setup(); show('lobby'); drawLobby(); }
+function drawLobby() {
+  const r = net.room; if (!r) return; const lead = r.lead === r.me, on = r.players.filter(p => p.on).length;
+  $('lplayers').replaceChildren(...r.players.map(p => { const li = document.createElement('li'), i = document.createElement('i'), s = document.createElement('span'); i.style.background = COLORS[p.i]; s.textContent = p.name + (p.i === r.me ? ' (ти)' : '') + (p.on ? '' : ' · зникає'); li.append(i, s); return li; }));
+  const busy = r.racing;
+  $('lwait').textContent = busy ? 'Гонка триває. Ти поїдеш у наступній.' : on < 2 ? 'Поки що тут лише ти. Запроси друзів і чекай на них тут.' : lead ? 'Коли всі зайдуть, починай.' : `Гонку почне ${leadName()}.`;
+  $('lhost').hidden = !lead; $('lstart').disabled = busy || !ready; $('linvite').hidden = r.players.length >= 6;
+}
+function netStart() { audio(); const v = +document.querySelector('[name=olvl]:checked').value; tell({ t: 'start', lvl: v === 9 ? 1 : v, bots: v !== 9 }); }
+function go(m) {
+  if (!m.grid.includes(net.room.me)) return;
+  for (const s of m.grid) if (s !== net.room.me) friend(s, net.room.players.find(p => p.i === s)?.name || 'Друг');
+  const people = m.grid.map(s => s === net.room.me ? me : friends.get(s));
+  net.order = [...(m.bots ? bots.slice(0, 6 - people.length) : []), ...people];
+  if (document.hidden) tell({ t: 'away', v: true });
+  net.joined = true; level = m.lvl; release(); mode = 'count'; setup(); count = 3.6; net.t0 = performance.now() + 3000 - net.lag * 1000;
+  overT = 0; show(null); say('3', 9); tone(330, .2); buzz('medium'); snapCam(); document.activeElement?.blur();
+}
+function onRoom(m) {
+  const was = net.room; net.room = m; net.sim = m.sim === m.me; net.name = m.players.find(p => p.i === m.me)?.name || 'Ти';
+  if (!was) paintMine(COLORS[m.me]);
+  if (!net.joined && m.racers.includes(m.me) && m.racing) tell({ t: 'quit' });   // сторінку перезавантажили посеред гонки
+  if (net.order) { // хто вийшов, того прибираємо з траси
+    const here = r => !r.friend || (m.racers.includes(r.slot) && m.players.some(p => p.i === r.slot));
+    for (const r of all) if (!here(r)) r.root.visible = false;
+    all = all.filter(here); net.order = net.order.filter(here);
+  }
+  if (mode === 'lobby') { drawLobby(); if (was && m.players.length > was.players.length) { tone(660, .12); buzz('light'); } }
+  if (mode === 'over') netResults();
+}
+function paintMine(color) { const old = me.tilt.children[0], s = sled(color); me.tilt.remove(old); me.tilt.children.unshift(s); s.parent = me.tilt; me.color = color; }
+function connect() {
+  const ws = net.ws = new WebSocket(API.replace(/^http/, 'ws') + '/race');
+  ws.onopen = () => ws.send(JSON.stringify({ init: window.Telegram?.WebApp?.initData || QS.get('init') || '', room: ROOM }));
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data); net.tries = 0; notice('');
+    if (m.t === 'room') onRoom(m);
+    else if (m.t === 'go') go(m);
+    else if (m.t === 's') { const f = friends.get(m.i); if (f && net.order) unpack(f, m.d); if (m.b && net.order && !net.sim) for (const [k, ...d] of m.b) if (bots[k]) unpack(bots[k], d); }
+    else if (m.t === 'pong') { const lag = clamp((performance.now() - m.c) / 2000, 0, .4); net.lag = net.lag ? lerp(net.lag, lag, .3) : lag; }
+    else if (m.t === 'error') { net.dead = true; $('lwait').textContent = m.text; $('lhost').hidden = $('linvite').hidden = true; if (mode !== 'lobby') notice(m.text); }
+  };
+  ws.onclose = e => {
+    if (net.ws !== ws || net.dead) return;
+    if (e.code === 4001) { net.dead = true; notice('Гру відкрито в іншому вікні'); return; }
+    notice(++net.tries > 6 ? 'Немає зв’язку. Відкрий кімнату ще раз із бота' : 'Зв’язок зник, під’єднуюся…'); setTimeout(connect, Math.min(5000, 600 * net.tries));
+  };
+}
+if (API && ROOM) {
+  net = { ws: null, room: null, order: null, sim: false, lag: 0, t0: 0, tries: 0, joined: false, name: 'Ти' };
+  mode = 'lobby'; setup(); show('lobby'); $('linvite').hidden = true; connect();
+  setInterval(() => tell({ t: 'ping', c: performance.now() }), 2000);
+  setInterval(() => { // позиція: 12 разів на секунду
+    if (!net.order || !['race', 'over', 'count'].includes(mode)) return;
+    const m = { t: 's', d: pack(me) }; if (net.sim) m.b = all.filter(r => r.bot).map(r => [r.k, ...pack(r)]); tell(m);
+  }, 83);
+  setInterval(() => { if (mode === 'over') netResults(); }, 700);
+  $('lstart').onclick = netStart;
+  $('linvite').onclick = () => {
+    audio(); const link = net.room.link, url = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Ганяємо на санчатах? 🐿')}`;
+    if (tg) tg.openTelegramLink(url); else navigator.clipboard?.writeText(link).then(() => { $('linvite').textContent = 'Посилання скопійовано'; }).catch(() => {});
+  };
+} else menu();
+snapCam(); requestAnimationFrame(frame);
 
 /* ---------- Telegram ---------- */
 if (tg) {
@@ -499,10 +619,10 @@ if (tg) {
   safe(() => tg.ready()); safe(() => tg.expand());
   safe(() => tg.disableVerticalSwipes());            // свайп по грі не закриває застосунок
   safe(() => { tg.setHeaderColor('#2b211c'); tg.setBackgroundColor('#fffaf3'); });
-  safe(() => { tg.BackButton.show(); tg.BackButton.onClick(() => mode === 'race' || mode === 'count' ? pause() : mode === 'pause' || mode === 'over' ? menu() : tg.close()); });
+  safe(() => { tg.BackButton.show(); tg.BackButton.onClick(() => net ? (mode === 'race' || mode === 'count' ? ($('paused').hidden ? pause() : resume()) : mode === 'over' ? lobby(true) : tg.close()) : mode === 'race' || mode === 'count' ? pause() : mode === 'pause' || mode === 'over' ? menu() : tg.close()); });
   safe(() => tg.onEvent('viewportChanged', resize));
 }
 
 // для перевірок із консолі
-window.game = { at, me, bots, keys, update, K, LEN, HALF, ranking, start, get mode() { return mode; }, get time() { return time; }, get meter() { return meter; }, set clean(v) { mounds.length = 0; } };
+window.game = { get net() { return net; }, get all() { return all; }, at, me, bots, keys, update, K, LEN, HALF, ranking, start, get mode() { return mode; }, get time() { return time; }, get meter() { return meter; }, set clean(v) { mounds.length = 0; } };
 }
